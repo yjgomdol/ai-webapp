@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 웹앱 전시관</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;background:linear-gradient(135deg,#eef2ff,#f0fdfa);color:#1e293b}
+  main{max-width:980px;margin:auto;padding:32px 20px}
+  h1{margin:0 0 6px;font-size:clamp(26px,4vw,36px)}
+  .sub{margin:0 0 24px;color:#64748b}
+  .notice{background:#fff;border-left:5px solid #6366f1;border-radius:12px;padding:14px 16px;margin-bottom:24px;font-size:14px;line-height:1.6;box-shadow:0 4px 16px #0f172a0d}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+  a.card{display:block;text-decoration:none;color:inherit;background:#fff;border-radius:18px;padding:20px;box-shadow:0 6px 22px #0f172a12;transition:transform .15s,box-shadow .15s}
+  a.card:hover{transform:translateY(-4px);box-shadow:0 12px 30px #0f172a1f}
+  .emoji{font-size:40px}
+  .num{display:inline-block;margin-top:8px;font-size:12px;font-weight:700;color:#6366f1;background:#eef2ff;border-radius:99px;padding:3px 10px}
+  h2{margin:8px 0 6px;font-size:19px}
+  p.desc{margin:0;font-size:14px;color:#475569;line-height:1.55}
+  .tag{margin-top:12px;font-size:12px;color:#94a3b8}
+  footer{margin-top:30px;text-align:center;font-size:12px;color:#94a3b8}
+</style>
+</head>
+<body>
+<main>
+  <h1>🤖 MediaPipe AI 웹앱 전시관</h1>
+  <p class="sub">친구들이 만든 AI 웹앱을 직접 체험해 보세요!</p>
+
+  <div class="notice">
+    📷 <b>카메라 권한</b>을 물어보면 <b>허용</b>을 눌러 주세요.<br>
+    💻 크롬(Chrome) 브라우저를 권장합니다. 처음 실행할 때 AI 모델을 내려받느라 몇 초 걸릴 수 있어요.<br>
+    🏃 몸을 움직이는 앱은 주변을 정리하고 안전하게 체험해 주세요.
+  </div>
+
+  <div class="grid">
+    <a class="card" href="3101.html">
+      <div class="emoji">🎈</div>
+      <span class="num">3101</span>
+      <h2>AI 풍선 팡!</h2>
+      <p class="desc">검지 손가락으로 떠오르는 풍선을 터뜨리는 게임</p>
+      <div class="tag">손 인식 · Hands</div>
+    </a>
+    <a class="card" href="3106.html">
+      <div class="emoji">🎹</div>
+      <span class="num">3106</span>
+      <h2>허공 피아노</h2>
+      <p class="desc">손가락을 화면 아래 건반 위치로 가져가 연주하기</p>
+      <div class="tag">손 인식 · Hand Landmarker</div>
+    </a>
+    <a class="card" href="31065.html">
+      <div class="emoji">🌟</div>
+      <span class="num">31065</span>
+      <h2>몸으로 별 모으기</h2>
+      <p class="desc">몸을 좌우로 움직여 별을 모으고 번개를 피하는 게임</p>
+      <div class="tag">자세 인식 · Pose Landmarker</div>
+    </a>
+    <a class="card" href="3108.html">
+      <div class="emoji">🏐</div>
+      <span class="num">3108</span>
+      <h2>ProJump AI</h2>
+      <p class="desc">점프력과 배구 타점을 실시간으로 측정·기록</p>
+      <div class="tag">자세 인식 · Pose Landmarker</div>
+    </a>
+    <a class="card" href="3109.html">
+      <div class="emoji">🕺</div>
+      <span class="num">3109</span>
+      <h2>AI 동작 따라 하기</h2>
+      <p class="desc">그림 속 15가지 팔 동작을 단계별로 따라 하기</p>
+      <div class="tag">자세 인식 · Pose</div>
+    </a>
+  </div>
+
+  <footer>MediaPipe 활용 AI 웹앱 만들기 수업 결과물</footer>
+</main>
+</body>
+</html>

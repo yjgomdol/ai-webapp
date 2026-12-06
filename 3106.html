@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>허공 피아노 - MediaPipe</title>
+  <style>
+    :root { --bg:#fff8ef; --ink:#3d3440; --accent:#8c78d8; --mint:#a9d9c8; }
+    * { box-sizing:border-box; }
+    body {
+      margin:0; min-height:100vh; padding:24px;
+      font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;
+      color:var(--ink); background:linear-gradient(135deg,#fff8ef,#f0edff);
+    }
+    .wrap { max-width:1050px; margin:auto; }
+    header { text-align:center; margin:8px 0 22px; }
+    h1 { margin:0 0 8px; font-size:clamp(26px,4vw,38px); }
+    .sub { margin:0; color:#756d7b; }
+    .panel {
+      background:rgba(255,255,255,.82); border:1px solid #eee6f5;
+      border-radius:22px; padding:18px; box-shadow:0 12px 35px #5d4a7810;
+    }
+    .toolbar { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-bottom:14px; }
+    button {
+      border:0; border-radius:999px; padding:12px 20px; font-size:15px;
+      font-weight:700; cursor:pointer; background:var(--accent); color:white;
+    }
+    button.secondary { background:#e9e4f7; color:#554b70; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .status { text-align:center; min-height:24px; color:#6f6577; font-size:14px; margin:8px 0 14px; }
+    .stage {
+      position:relative; width:100%; aspect-ratio:16/9; max-height:570px;
+      overflow:hidden; border-radius:18px; background:#282433;
+    }
+    video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+    video { opacity:.82; }
+    canvas { pointer-events:none; }
+    .hint {
+      text-align:center; font-size:14px; color:#776f7c; line-height:1.6;
+      margin:14px 0 18px;
+    }
+    .keyboard {
+      display:grid; grid-template-columns:repeat(8,1fr); gap:6px;
+      height:150px; touch-action:manipulation;
+    }
+    .key {
+      position:relative; display:flex; align-items:flex-end; justify-content:center;
+      padding:12px 4px; border-radius:0 0 12px 12px;
+      background:linear-gradient(#fff,#f5f1fa); border:1px solid #ded6e9;
+      color:#766c80; font-weight:700; transition:transform .08s,background .08s;
+      user-select:none;
+    }
+    .key.active { background:linear-gradient(#d9d0ff,#b8a8f5); color:#382b68; transform:translateY(4px); }
+    .key small { display:block; font-size:11px; font-weight:500; margin-top:4px; }
+    .foot { text-align:center; color:#8a8290; font-size:12px; margin-top:16px; }
+    @media(max-width:600px) {
+      body { padding:12px; } .panel { padding:12px; }
+      .keyboard { height:115px; gap:3px; }
+      .key { font-size:12px; padding:8px 1px; }
+      .key small { font-size:9px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎹 허공 피아노</h1>
+    <p class="sub">손가락으로 화면 속 건반을 톡톡 눌러 연주해 보세요!</p>
+  </header>
+
+  <section class="panel">
+    <div class="toolbar">
+      <button id="startBtn">카메라 시작</button>
+      <button id="stopBtn" class="secondary" disabled>카메라 종료</button>
+      <button id="soundBtn" class="secondary">소리 켜기</button>
+    </div>
+    <div id="status" class="status">카메라 시작을 누르면 손 인식을 시작합니다.</div>
+
+    <div class="stage">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+
+    <p class="hint">
+      검지 손가락 끝을 화면 아래쪽의 건반 영역으로 가져가 보세요.<br>
+      손가락이 건반에 들어오면 해당 음이 재생됩니다. 카메라 화면은 좌우 반전되어 보입니다.
+    </p>
+
+    <div class="keyboard" id="keyboard" aria-label="피아노 건반">
+      <div class="key" data-note="C4">도<small>C4</small></div>
+      <div class="key" data-note="D4">레<small>D4</small></div>
+      <div class="key" data-note="E4">미<small>E4</small></div>
+      <div class="key" data-note="F4">파<small>F4</small></div>
+      <div class="key" data-note="G4">솔<small>G4</small></div>
+      <div class="key" data-note="A4">라<small>A4</small></div>
+      <div class="key" data-note="B4">시<small>B4</small></div>
+      <div class="key" data-note="C5">높은 도<small>C5</small></div>
+    </div>
+    <div class="foot">MediaPipe Hand Landmarker · 손 랜드마크 21개 인식</div>
+  </section>
+</div>
+
+<script type="module">
+  import { FilesetResolver, HandLandmarker }
+    from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+  const statusEl = document.getElementById("status");
+  const startBtn = document.getElementById("startBtn");
+  const stopBtn = document.getElementById("stopBtn");
+  const soundBtn = document.getElementById("soundBtn");
+  const keys = [...document.querySelectorAll(".key")];
+
+  const notes = {
+    C4:261.63, D4:293.66, E4:329.63, F4:349.23,
+    G4:392.00, A4:440.00, B4:493.88, C5:523.25
+  };
+
+  let handLandmarker = null;
+  let stream = null;
+  let running = false;
+  let audioContext = null;
+  let soundEnabled = true;
+  let lastVideoTime = -1;
+  let activeKey = -1;
+
+  function ensureAudio() {
+    if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioContext.state === "suspended") audioContext.resume();
+  }
+
+  function playNote(note) {
+    if (!soundEnabled) return;
+    ensureAudio();
+    const now = audioContext.currentTime;
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = notes[note];
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.22, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    osc.connect(gain);
+    gain.connect(audioContext.destination);
+    osc.start(now);
+    osc.stop(now + 0.5);
+  }
+
+  function setActiveKey(index) {
+    if (index === activeKey) return;
+    keys.forEach((key, i) => key.classList.toggle("active", i === index));
+    activeKey = index;
+    if (index >= 0) playNote(keys[index].dataset.note);
+  }
+
+  async function setupModel() {
+    statusEl.textContent = "손 인식 모델을 불러오는 중...";
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    );
+    handLandmarker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 1
+    });
+  }
+
+  async function startCamera() {
+    try {
+      ensureAudio();
+      if (!handLandmarker) await setupModel();
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      running = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      statusEl.textContent = "손을 카메라에 보여 주세요. 검지 끝으로 건반을 연주할 수 있어요!";
+      requestAnimationFrame(loop);
+    } catch (error) {
+      console.error(error);
+      statusEl.textContent = "카메라를 시작하지 못했어요. HTTPS 또는 localhost에서 열고 카메라 권한을 허용해 주세요.";
+      startBtn.disabled = false;
+    }
+  }
+
+  function stopCamera() {
+    running = false;
+    if (stream) stream.getTracks().forEach(track => track.stop());
+    stream = null;
+    video.srcObject = null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setActiveKey(-1);
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    statusEl.textContent = "카메라가 종료되었습니다.";
+  }
+
+  function drawHand(landmarks) {
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const links = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]];
+    ctx.lineWidth = Math.max(3, w / 300);
+    ctx.strokeStyle = "#a9f0d5";
+    for (const [a,b] of links) {
+      ctx.beginPath();
+      ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
+      ctx.lineTo(landmarks[b].x * w, landmarks[b].y * h);
+      ctx.stroke();
+    }
+    landmarks.forEach((p, i) => {
+      ctx.beginPath();
+      ctx.arc(p.x * w, p.y * h, i === 8 ? w / 65 : w / 115, 0, Math.PI * 2);
+      ctx.fillStyle = i === 8 ? "#ffca67" : "#ffffff";
+      ctx.fill();
+      ctx.strokeStyle = "#7765bd";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+  }
+
+  function loop() {
+    if (!running) return;
+    if (video.currentTime !== lastVideoTime && video.readyState >= 2) {
+      lastVideoTime = video.currentTime;
+      const result = handLandmarker.detectForVideo(video, performance.now());
+      if (result.landmarks && result.landmarks.length > 0) {
+        const hand = result.landmarks[0];
+        drawHand(hand);
+
+        // 검지 끝(랜드마크 8)이 화면 하단 건반 구역에 들어오면 음을 재생
+        const tip = hand[8];
+        const palmBase = hand[0];
+        const keyZoneTop = 0.60;
+        if (tip.y > keyZoneTop) {
+          // 화면은 좌우 반전되므로 x 좌표도 반전해서 건반 위치와 맞춤
+          const mirroredX = 1 - tip.x;
+          const index = Math.min(7, Math.max(0, Math.floor(mirroredX * 8)));
+          setActiveKey(index);
+        } else {
+          setActiveKey(-1);
+        }
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        setActiveKey(-1);
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  startBtn.addEventListener("click", startCamera);
+  stopBtn.addEventListener("click", stopCamera);
+  soundBtn.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    soundBtn.textContent = soundEnabled ? "소리 켜기" : "소리 끄기";
+    if (soundEnabled) ensureAudio();
+  });
+  window.addEventListener("beforeunload", stopCamera);
+</script>
+</body>
+</html>

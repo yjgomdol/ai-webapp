@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProJump AI - 실시간 점프력 & 배구 타점 분석기</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+  
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans KR', 'sans-serif'],
+          },
+          colors: {
+            slate: {
+              850: '#151e2e',
+              900: '#0f172a',
+              950: '#090d16',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    
+    /* 펄스 애니메이션 */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      50% { transform: scale(1.05); opacity: 0.4; }
+      100% { transform: scale(0.95); opacity: 0.8; }
+    }
+    .recording-dot {
+      animation: pulse-ring 1.5s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-white">
+
+  <!-- 상단 네비게이션 바 -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-extrabold tracking-tight text-white flex items-center gap-2">
+            ProJump <span class="text-sky-400">AI</span>
+            <span class="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-sky-400 border border-sky-500/30">Pose Lab</span>
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">MediaPipe 기반 실시간 점프력 및 배구 타점 정밀 분석</p>
+        </div>
+      </div>
+
+      <!-- 상태 배지 -->
+      <div id="systemBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300">
+        <span id="statusIndicator" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="statusHeaderText">AI 모델 초기화 중...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 커스텀 알림 토스트 (alert 대체) -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- 메인 대시보드 컨텐츠 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    
+    <!-- 상단 설정 및 워크플로우 컨트롤 바 -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 mb-6 shadow-xl">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+        
+        <!-- 신체 & 네트 설정 입력 -->
+        <div class="lg:col-span-4 grid grid-cols-2 gap-3">
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800/80">
+            <label for="userHeight" class="block text-xs font-medium text-slate-400 mb-1">사용자 신장 (cm)</label>
+            <div class="flex items-center">
+              <input type="number" id="userHeight" value="175" min="100" max="240" step="0.5"
+                class="w-full bg-transparent text-lg font-bold text-white focus:outline-none" />
+              <span class="text-xs font-semibold text-slate-500 ml-1">cm</span>
+            </div>
+          </div>
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800/80">
+            <label for="netHeight" class="block text-xs font-medium text-slate-400 mb-1">목표 네트 높이 (cm)</label>
+            <div class="flex items-center">
+              <input type="number" id="netHeight" value="230" min="150" max="300" step="1"
+                class="w-full bg-transparent text-lg font-bold text-amber-400 focus:outline-none" />
+              <span class="text-xs font-semibold text-slate-500 ml-1">cm</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 단계별 액션 버튼 그룹 -->
+        <div class="lg:col-span-8 flex flex-wrap items-center gap-2.5 justify-start lg:justify-end">
+          <!-- Step 0: 카메라 시작 -->
+          <button id="btnCamera" disabled
+            class="flex-1 sm:flex-none px-4 py-3 rounded-xl font-bold text-sm bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition-all shadow-lg shadow-sky-600/20 disabled:shadow-none flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+            <span>카메라 연결</span>
+          </button>
+
+          <!-- Step 1: 차렷 자세 보정 -->
+          <button id="btnCalibBody" disabled
+            class="flex-1 sm:flex-none px-4 py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition-all shadow-lg shadow-emerald-600/20 disabled:shadow-none flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
+            <span class="w-5 h-5 rounded-full bg-black/20 text-xs flex items-center justify-center font-extrabold">1</span>
+            <span>차렷 자세 보정</span>
+          </button>
+
+          <!-- Step 2: 스탠딩 리치 보정 -->
+          <button id="btnCalibReach" disabled
+            class="flex-1 sm:flex-none px-4 py-3 rounded-xl font-bold text-sm bg-teal-600 hover:bg-teal-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition-all shadow-lg shadow-teal-600/20 disabled:shadow-none flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
+            <span class="w-5 h-5 rounded-full bg-black/20 text-xs flex items-center justify-center font-extrabold">2</span>
+            <span>스탠딩 리치 측정</span>
+          </button>
+
+          <!-- Step 3: 점프 측정 시작/중지 -->
+          <button id="btnMeasure" disabled
+            class="w-full sm:w-auto px-5 py-3 rounded-xl font-extrabold text-sm bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 transition-all shadow-lg shadow-amber-500/20 disabled:shadow-none flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
+            <span class="w-5 h-5 rounded-full bg-black/15 text-xs flex items-center justify-center font-extrabold">3</span>
+            <span id="btnMeasureText">점프 측정 시작</span>
+          </button>
+        </div>
+
+      </div>
+
+      <!-- 실시간 가이드 배너 -->
+      <div class="mt-4 pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 text-sky-300 font-medium">
+          <svg class="w-4 h-4 shrink-0 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span id="guideBannerText">AI 모델을 불러오고 있습니다. 잠시만 기다려주세요.</span>
+        </div>
+        <div class="flex items-center gap-3 text-slate-400">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="chkMirror" checked class="rounded bg-slate-800 border-slate-700 text-sky-500 focus:ring-0">
+            <span>좌우 반전(거울 모드)</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 메인 그리드: 좌측 비디오 분석 뷰 + 우측 실시간 지표 및 로그 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      
+      <!-- 좌측: 카메라 및 캔버스 오버레이 영역 (7 cols) -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        <div id="videoWrapper" class="relative w-full aspect-[4/3] bg-slate-900 rounded-2xl overflow-hidden border-2 border-slate-800 shadow-2xl flex items-center justify-center">
+          <!-- 웹캠 비디오 -->
+          <video id="webcam" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover transform -scale-x-100"></video>
+          <!-- 포즈 및 기준선 캔버스 -->
+          <canvas id="outputCanvas" class="absolute inset-0 w-full h-full object-cover pointer-events-none"></canvas>
+          
+          <!-- 대기 화면 플레이스홀더 -->
+          <div id="cameraPlaceholder" class="relative z-10 text-center p-6 max-w-sm">
+            <div class="w-16 h-16 rounded-2xl bg-slate-800/90 border border-slate-700 flex items-center justify-center mx-auto mb-4 text-slate-400">
+              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            </div>
+            <h3 class="text-base font-bold text-white mb-1">카메라가 연결되지 않았습니다</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">전신이 화면에 들어오도록 카메라를 배치한 뒤 상단의 <span class="text-sky-400 font-semibold">[카메라 연결]</span> 버튼을 눌러주세요.</p>
+          </div>
+
+          <!-- 실시간 측정 상태 HUD 오버레이 -->
+          <div id="liveHud" class="hidden absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+            <div class="flex items-center gap-2 bg-slate-950/75 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700/70">
+              <span id="hudRecDot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+              <span id="hudStateLabel" class="text-xs font-bold tracking-wide text-slate-200">대기 모드</span>
+            </div>
+            <div id="hudCurrentReach" class="bg-slate-950/75 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700/70 text-xs font-mono font-bold text-sky-400">
+              현재 손끝: --.- cm
+            </div>
+          </div>
+        </div>
+
+        <!-- 캘리브레이션 상태 요약 바 -->
+        <div class="grid grid-cols-3 gap-3 bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+          <div class="border-r border-slate-800 pr-2">
+            <div class="text-[11px] text-slate-400 mb-0.5">1단계: 신장 스케일</div>
+            <div id="calibScaleStatus" class="text-xs font-bold text-slate-500">미완료</div>
+          </div>
+          <div class="border-r border-slate-800 pr-2">
+            <div class="text-[11px] text-slate-400 mb-0.5">2단계: 스탠딩 리치</div>
+            <div id="calibReachStatus" class="text-xs font-bold text-slate-500">미완료</div>
+          </div>
+          <div>
+            <div class="text-[11px] text-slate-400 mb-0.5">점프 감지 상태</div>
+            <div id="jumpPhaseStatus" class="text-xs font-bold text-slate-400">지상 대기</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 우측: KPI 메트릭 카드 & 점프 기록 테이블 (5 cols) -->
+      <div class="lg:col-span-5 flex flex-col gap-5">
+        
+        <!-- 핵심 지표 3종 카드 그리드 -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3">
+          
+          <!-- 1. 최고 타점 (바닥~손끝) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 relative overflow-hidden shadow-lg">
+            <div class="flex items-start justify-between">
+              <div>
+                <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider">최고 타점 (Spike Reach)</p>
+                <div class="mt-1 flex items-baseline gap-2">
+                  <span id="kpiMaxReach" class="text-3xl font-black text-sky-400 tracking-tight">0.0</span>
+                  <span class="text-sm font-bold text-slate-400">cm</span>
+                </div>
+              </div>
+              <div id="netDiffBadge" class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-400">
+                네트 대비 --
+              </div>
+            </div>
+            <div class="mt-2 text-xs text-slate-500 flex justify-between">
+              <span>바닥 기준선 ~ 손끝 최고점</span>
+              <span>목표 네트: <strong id="displayNetTarget" class="text-amber-400">230</strong>cm</span>
+            </div>
+          </div>
+
+          <!-- 2. 서전트 점프 (최고 타점 - 스탠딩 리치) & 3. 순수 점프력 (골반 상승) -->
+          <div class="grid grid-cols-2 sm:col-span-2 lg:col-span-1 gap-3">
+            <!-- 서전트 점프 -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+              <p class="text-xs font-semibold text-slate-400">서전트 점프</p>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="kpiMaxSargent" class="text-2xl sm:text-3xl font-black text-emerald-400 tracking-tight">0.0</span>
+                <span class="text-xs font-bold text-slate-400">cm</span>
+              </div>
+              <p class="mt-1.5 text-[11px] text-slate-500 truncate">타점 - 스탠딩 리치(<span id="displayStandingReach">-</span>)</p>
+            </div>
+
+            <!-- 순수 점프력 (골반 상승) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
+              <p class="text-xs font-semibold text-slate-400">순수 점프력 (골반)</p>
+              <div class="mt-1 flex items-baseline gap-1.5">
+                <span id="kpiMaxHipJump" class="text-2xl sm:text-3xl font-black text-indigo-400 tracking-tight">0.0</span>
+                <span class="text-xs font-bold text-slate-400">cm</span>
+              </div>
+              <p class="mt-1.5 text-[11px] text-slate-500 truncate">기준 골반 대비 최대 상승폭</p>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- 시도별 점프 기록 로그 테이블 패널 -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl flex flex-col flex-1 min-h-[290px] shadow-lg overflow-hidden">
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                점프 시도 기록 로그
+                <span id="attemptCountBadge" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-800 text-slate-300">0회</span>
+              </h2>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnDownloadCsv" disabled
+                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-sky-400 border border-slate-700 transition flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                CSV
+              </button>
+              <button id="btnResetLogs" disabled
+                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-950/60 hover:text-rose-400 hover:border-rose-800/60 disabled:opacity-40 text-slate-300 border border-slate-700 transition cursor-pointer disabled:cursor-not-allowed">
+                초기화
+              </button>
+            </div>
+          </div>
+
+          <!-- 테이블 스크롤 영역 -->
+          <div class="flex-1 overflow-y-auto max-h-[300px]">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950/60 sticky top-0 text-[11px] font-semibold text-slate-400 uppercase border-b border-slate-800">
+                <tr>
+                  <th class="py-2.5 px-3">회차</th>
+                  <th class="py-2.5 px-3">최고 타점</th>
+                  <th class="py-2.5 px-3">서전트</th>
+                  <th class="py-2.5 px-3">골반 상승</th>
+                  <th class="py-2.5 px-3 text-right">네트 대비</th>
+                </tr>
+              </thead>
+              <tbody id="jumpLogBody" class="divide-y divide-slate-800/60 text-xs">
+                <tr id="emptyLogRow">
+                  <td colspan="5" class="py-10 text-center text-slate-500">
+                    점프 측정을 시작하고 점프하면<br/>착지 시 자동으로 기록이 추가됩니다.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- MediaPipe Tasks Vision & 애플리케이션 로직 -->
+  <script type="module">
+    import { PoseLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    // DOM 요소 참조
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("outputCanvas");
+    const ctx = canvas.getContext("2d");
+    const cameraPlaceholder = document.getElementById("cameraPlaceholder");
+    const liveHud = document.getElementById("liveHud");
+
+    const btnCamera = document.getElementById("btnCamera");
+    const btnCalibBody = document.getElementById("btnCalibBody");
+    const btnCalibReach = document.getElementById("btnCalibReach");
+    const btnMeasure = document.getElementById("btnMeasure");
+    const btnMeasureText = document.getElementById("btnMeasureText");
+    const btnDownloadCsv = document.getElementById("btnDownloadCsv");
+    const btnResetLogs = document.getElementById("btnResetLogs");
+
+    const userHeightInput = document.getElementById("userHeight");
+    const netHeightInput = document.getElementById("netHeight");
+    const chkMirror = document.getElementById("chkMirror");
+
+    const statusIndicator = document.getElementById("statusIndicator");
+    const statusHeaderText = document.getElementById("statusHeaderText");
+    const guideBannerText = document.getElementById("guideBannerText");
+
+    // 상태 변수
+    let poseLandmarker = null;
+    let lastVideoTime = -1;
+    let currentLandmarks = null;
+    let isCameraRunning = false;
+    let isMeasuring = false;
+
+    // 캘리브레이션 데이터 (정규화 Y좌표 0.0=상단 ~ 1.0=하단)
+    let cmPerNormY = 0;          // 정규화 Y좌표 1.0 단위당 실제 cm
+    let floorY = 0;              // 바닥 기준선 Y
+    let baseHipY = 0;            // 서 있을 때 골반 기준선 Y
+    let standingReachY = 0;      // 스탠딩 리치 손끝 기준선 Y
+    let standingReachCm = 0;     // 측정된 스탠딩 리치 (cm)
+    let isStep1Done = false;
+    let isStep2Done = false;
+
+    // 최고 기록 및 현재 점프 사이클 추적 변수
+    let bestReachCm = 0;
+    let bestSargentCm = 0;
+    let bestHipJumpCm = 0;
+    let bestPeakHandY = 1.0;
+
+    // 단일 점프(이륙 -> 최고점 -> 착지) 감지를 위한 상태 머신
+    let isAirborne = false;
+    let currentJumpPeakReachCm = 0;
+    let currentJumpPeakSargentCm = 0;
+    let currentJumpPeakHipCm = 0;
+    let currentJumpPeakHandY = 1.0;
+    let jumpRecords = []; // { id, time, reachCm, sargentCm, hipJumpCm, netDiffCm }
+
+    // 커스텀 토스트 메시지 함수 (alert 대체)
+    function showToast(message, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const toast = document.createElement("div");
+      const colors = {
+        info: "bg-slate-800 border-sky-500/50 text-sky-100",
+        success: "bg-emerald-950/90 border-emerald-500/60 text-emerald-100",
+        warning: "bg-amber-950/90 border-amber-500/60 text-amber-100",
+        error: "bg-rose-950/90 border-rose-500/60 text-rose-100"
+      };
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl backdrop-blur-md text-xs font-medium flex items-center justify-between gap-3 transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${message}</span>`;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove("translate-y-2", "opacity-0");
+      });
+
+      setTimeout(() => {
+        toast.classList.add("opacity-0", "translate-y-2");
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    // 네트 높이 입력 변경 반영
+    netHeightInput.addEventListener("input", () => {
+      const netVal = parseFloat(netHeightInput.value) || 230;
+      document.getElementById("displayNetTarget").innerText = netVal;
+      updateNetDiffBadge(bestReachCm);
+    });
+
+    // 좌우 반전 토글
+    chkMirror.addEventListener("change", () => {
+      if (chkMirror.checked) {
+        video.classList.add("-scale-x-100");
+      } else {
+        video.classList.remove("-scale-x-100");
+      }
+    });
+
+    // 1. MediaPipe Pose Landmarker 초기화
+    async function initMediaPipe() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.6,
+          minPosePresenceConfidence: 0.6,
+          minTrackingConfidence: 0.6
+        });
+
+        statusIndicator.className = "w-2 h-2 rounded-full bg-emerald-400";
+        statusHeaderText.innerText = "AI 모델 준비 완료";
+        guideBannerText.innerText = "준비 완료! [카메라 연결] 버튼을 눌러 웹캠을 실행하세요.";
+        btnCamera.disabled = false;
+      } catch (err) {
+        statusIndicator.className = "w-2 h-2 rounded-full bg-rose-500";
+        statusHeaderText.innerText = "모델 로드 실패";
+        guideBannerText.innerText = "MediaPipe 모델을 불러오지 못했습니다. 네트워크 연결을 확인하세요.";
+        showToast("AI 모델 초기화 오류: " + err.message, "error");
+      }
+    }
+    initMediaPipe();
+
+    // 2. 웹캠 연결
+    btnCamera.addEventListener("click", async () => {
+      if (!poseLandmarker) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 960 }, facingMode: "user" },
+          audio: false
+        });
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          isCameraRunning = true;
+          cameraPlaceholder.classList.add("hidden");
+          liveHud.classList.remove("hidden");
+
+          btnCamera.disabled = true;
+          btnCamera.innerHTML = `<span>카메라 연결됨</span>`;
+          btnCalibBody.disabled = false;
+
+          statusIndicator.className = "w-2 h-2 rounded-full bg-sky-400";
+          statusHeaderText.innerText = "카메라 활성";
+          guideBannerText.innerText = "1단계: 전신이 다 보이도록 차렷 자세로 선 뒤 [1. 차렷 자세 보정]을 누르세요.";
+          showToast("카메라가 연결되었습니다. 전신이 화면에 나오도록 위치를 맞춰주세요.", "success");
+          requestAnimationFrame(renderLoop);
+        };
+      } catch (err) {
+        showToast("카메라 접근이 거부되었거나 장치를 찾을 수 없습니다.", "error");
+      }
+    });
+
+    // 3. 1단계 캘리브레이션: 차렷 자세 (신장 비율, 바닥 기준선, 기준 골반 높이)
+    btnCalibBody.addEventListener("click", () => {
+      if (!currentLandmarks) {
+        showToast("인체가 감지되지 않았습니다. 카메라 앞에 전신이 보이도록 서주세요.", "warning");
+        return;
+      }
+      const userHeight = parseFloat(userHeightInput.value);
+      if (isNaN(userHeight) || userHeight < 100 || userHeight > 250) {
+        showToast("올바른 신장(100~250cm)을 입력해주세요.", "warning");
+        return;
+      }
+
+      // 정수리 위치 추정: 코(0)와 양 눈(2, 5)의 수직 거리를 이용해 머리 꼭대기 보정
+      const noseY = currentLandmarks[0].y;
+      const eyeY = (currentLandmarks[2].y + currentLandmarks[5].y) / 2;
+      const headOffset = Math.abs(noseY - eyeY) * 2.3;
+      const topHeadY = Math.max(0.01, noseY - headOffset);
+
+      // 바닥 기준선: 양발 뒤꿈치(29, 30) 및 발끝(31, 32) 중 가장 아래쪽(Y 최대값)
+      const detectedFloorY = Math.max(
+        currentLandmarks[29].y, currentLandmarks[30].y,
+        currentLandmarks[31].y, currentLandmarks[32].y
+      );
+
+      const bodyNormHeight = detectedFloorY - topHeadY;
+      if (bodyNormHeight < 0.25) {
+        showToast("전신이 너무 작거나 잘려 보입니다. 카메라와 거리를 조절해주세요.", "warning");
+        return;
+      }
+
+      cmPerNormY = userHeight / bodyNormHeight;
+      floorY = detectedFloorY;
+      baseHipY = (currentLandmarks[23].y + currentLandmarks[24].y) / 2;
+      isStep1Done = true;
+
+      // UI 업데이트
+      document.getElementById("calibScaleStatus").innerText = `${userHeight}cm 완료`;
+      document.getElementById("calibScaleStatus").className = "text-xs font-bold text-emerald-400";
+      
+      btnCalibReach.disabled = false;
+      guideBannerText.innerText = "2단계: 발뒤꿈치를 붙인 채 한 손을 수직으로 끝까지 뻗고 [2. 스탠딩 리치 측정]을 누르세요.";
+      showToast("1단계 차렷 자세 보정 완료! 이제 한 손을 위로 쭉 뻗어주세요.", "success");
+    });
+
+    // 4. 2단계 캘리브레이션: 스탠딩 리치 측정
+    btnCalibReach.addEventListener("click", () => {
+      if (!isStep1Done || !currentLandmarks) {
+        showToast("먼저 1단계 차렷 자세 보정을 완료해주세요.", "warning");
+        return;
+      }
+
+      // 양손 검지(19, 20) 및 손목(15, 16) 중 가장 높은(Y가 가장 작은) 손끝 좌표 추출
+      const highestHandY = Math.min(
+        currentLandmarks[19].y, currentLandmarks[20].y,
+        currentLandmarks[15].y, currentLandmarks[16].y
+      );
+
+      const measuredReach = (floorY - highestHandY) * cmPerNormY;
+      const userHeight = parseFloat(userHeightInput.value);
+
+      if (measuredReach < userHeight * 1.05) {
+        showToast("손이 충분히 위로 뻗어지지 않았습니다. 한 팔을 귀에 붙이고 끝까지 뻗어주세요.", "warning");
+        return;
+      }
+
+      standingReachY = highestHandY;
+      standingReachCm = measuredReach;
+      isStep2Done = true;
+
+      // UI 업데이트
+      document.getElementById("calibReachStatus").innerText = `${standingReachCm.toFixed(1)} cm`;
+      document.getElementById("calibReachStatus").className = "text-xs font-bold text-teal-400";
+      document.getElementById("displayStandingReach").innerText = `${standingReachCm.toFixed(1)}cm`;
+
+      btnMeasure.disabled = false;
+      guideBannerText.innerText = "보정 완료! [3. 점프 측정 시작]을 누르고 힘껏 점프하세요.";
+      showToast(`스탠딩 리치(${standingReachCm.toFixed(1)}cm) 측정 완료! 점프 측정을 시작할 수 있습니다.`, "success");
+    });
+
+    // 5. 점프 측정 모드 토글
+    btnMeasure.addEventListener("click", () => {
+      if (!isStep2Done) return;
+      isMeasuring = !isMeasuring;
+
+      const hudRecDot = document.getElementById("hudRecDot");
+      const hudStateLabel = document.getElementById("hudStateLabel");
+
+      if (isMeasuring) {
+        btnMeasure.classList.remove("bg-amber-500", "hover:bg-amber-400", "text-slate-950");
+        btnMeasure.classList.add("bg-rose-600", "hover:bg-rose-500", "text-white");
+        btnMeasureText.innerText = "측정 일시정지";
+        
+        hudRecDot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 recording-dot";
+        hudStateLabel.innerText = "실시간 점프 측정 중";
+        hudStateLabel.className = "text-xs font-bold tracking-wide text-rose-400";
+        
+        guideBannerText.innerText = "측정 중! 제자리 점프 또는 스파이크 어프로치 점프를 뛰면 자동으로 최고점이 기록됩니다.";
+        showToast("실시간 점프 측정이 시작되었습니다!", "info");
+      } else {
+        btnMeasure.classList.remove("bg-rose-600", "hover:bg-rose-500", "text-white");
+        btnMeasure.classList.add("bg-amber-500", "hover:bg-amber-400", "text-slate-950");
+        btnMeasureText.innerText = "점프 측정 재개";
+        
+        hudRecDot.className = "w-2.5 h-2.5 rounded-full bg-slate-500";
+        hudStateLabel.innerText = "측정 일시정지";
+        hudStateLabel.className = "text-xs font-bold tracking-wide text-slate-300";
+        
+        guideBannerText.innerText = "측정이 일시정지되었습니다. 다시 측정하려면 [점프 측정 재개]를 누르세요.";
+        isAirborne = false;
+      }
+    });
+
+    // 6. 기록 초기화
+    btnResetLogs.addEventListener("click", () => {
+      bestReachCm = 0;
+      bestSargentCm = 0;
+      bestHipJumpCm = 0;
+      bestPeakHandY = 1.0;
+      jumpRecords = [];
+      isAirborne = false;
+
+      document.getElementById("kpiMaxReach").innerText = "0.0";
+      document.getElementById("kpiMaxSargent").innerText = "0.0";
+      document.getElementById("kpiMaxHipJump").innerText = "0.0";
+      updateNetDiffBadge(0);
+      renderJumpLogs();
+      showToast("모든 점프 기록이 초기화되었습니다.", "info");
+    });
+
+    // 7. CSV 다운로드
+    btnDownloadCsv.addEventListener("click", () => {
+      if (jumpRecords.length === 0) return;
+      const netVal = parseFloat(netHeightInput.value) || 230;
+      const userH = parseFloat(userHeightInput.value) || 175;
+
+      let csvContent = "\uFEFF"; // UTF-8 BOM (한글 깨짐 방지)
+      csvContent += `측정회차,측정시각,신장(cm),스탠딩리치(cm),목표네트(cm),최고타점(cm),서전트점프(cm),순수점프력_골반(cm),네트대비차이(cm)\n`;
+      
+      jumpRecords.forEach(rec => {
+        csvContent += `${rec.id},${rec.time},${userH},${standingReachCm.toFixed(1)},${netVal},${rec.reachCm.toFixed(1)},${rec.sargentCm.toFixed(1)},${rec.hipJumpCm.toFixed(1)},${rec.netDiffCm.toFixed(1)}\n`;
+      });
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const nowStr = new Date().toISOString().slice(0, 10);
+      link.setAttribute("href", url);
+      link.setAttribute("download", `ProJump_타점분석기록_${nowStr}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("CSV 파일이 다운로드되었습니다.", "success");
+    });
+
+    // 네트 대비 차이 배지 업데이트
+    function updateNetDiffBadge(reachCm) {
+      const badge = document.getElementById("netDiffBadge");
+      const netVal = parseFloat(netHeightInput.value) || 230;
+      if (!reachCm || reachCm <= 0) {
+        badge.innerText = "네트 대비 --";
+        badge.className = "px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-400";
+        return;
+      }
+      const diff = reachCm - netVal;
+      if (diff >= 0) {
+        badge.innerText = `네트 +${diff.toFixed(1)} cm`;
+        badge.className = "px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-xs font-extrabold text-emerald-400";
+      } else {
+        badge.innerText = `네트 ${diff.toFixed(1)} cm`;
+        badge.className = "px-2.5 py-1 rounded-lg bg-amber-950/80 border border-amber-500/40 text-xs font-bold text-amber-400";
+      }
+    }
+
+    // 기록 테이블 렌더링
+    function renderJumpLogs() {
+      const tbody = document.getElementById("jumpLogBody");
+      const countBadge = document.getElementById("attemptCountBadge");
+      countBadge.innerText = `${jumpRecords.length}회`;
+
+      btnDownloadCsv.disabled = jumpRecords.length === 0;
+      btnResetLogs.disabled = jumpRecords.length === 0;
+
+      if (jumpRecords.length === 0) {
+        tbody.innerHTML = `
+          <tr id="emptyLogRow">
+            <td colspan="5" class="py-10 text-center text-slate-500">
+              점프 측정을 시작하고 점프하면<br/>착지 시 자동으로 기록이 추가됩니다.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      // 최신 기록이 위로 오도록 역순 렌더링
+      tbody.innerHTML = [...jumpRecords].reverse().map(rec => {
+        const isOverNet = rec.netDiffCm >= 0;
+        const diffText = isOverNet ? `+${rec.netDiffCm.toFixed(1)}cm` : `${rec.netDiffCm.toFixed(1)}cm`;
+        const diffClass = isOverNet ? "text-emerald-400 font-bold" : "text-slate-400";
+        const isBest = rec.reachCm === bestReachCm;
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition-colors ${isBest ? 'bg-sky-950/20' : ''}">
+            <td class="py-2.5 px-3 font-bold text-slate-300">
+              #${rec.id} ${isBest ? '<span class="ml-1 text-[10px] px-1.5 py-0.2 bg-sky-500/20 text-sky-400 rounded">BEST</span>' : ''}
+            </td>
+            <td class="py-2.5 px-3 font-extrabold text-sky-400">${rec.reachCm.toFixed(1)} cm</td>
+            <td class="py-2.5 px-3 font-bold text-emerald-400">${rec.sargentCm.toFixed(1)} cm</td>
+            <td class="py-2.5 px-3 text-indigo-300">${rec.hipJumpCm.toFixed(1)} cm</td>
+            <td class="py-2.5 px-3 text-right ${diffClass}">${diffText}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // 캔버스 수평 기준선 그리기 유틸리티
+    function drawGuideLine(normY, color, label, isDashed = true, alignRight = false) {
+      if (normY < 0 || normY > 1) return;
+      const y = normY * canvas.height;
+      ctx.save();
+      ctx.beginPath();
+      if (isDashed) ctx.setLineDash([8, 6]);
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // 라벨 배경 박스
+      ctx.font = "bold 13px 'Noto Sans KR', sans-serif";
+      const textMetrics = ctx.measureText(label);
+      const padX = 8;
+      const boxW = textMetrics.width + padX * 2;
+      const boxH = 22;
+      const boxX = alignRight ? canvas.width - boxW - 12 : 12;
+      const boxY = Math.max(4, y - boxH - 4);
+
+      ctx.fillStyle = "rgba(9, 13, 22, 0.82)";
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+      ctx.fill();
+
+      ctx.fillStyle = color;
+      ctx.fillText(label, boxX + padX, boxY + 15);
+      ctx.restore();
+    }
+
+    // 실시간 포즈 분석 및 렌더링 루프
+    const drawingUtils = new DrawingUtils(ctx);
+
+    async function renderLoop() {
+      if (!isCameraRunning) return;
+
+      if (video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        const results = poseLandmarker.detectForVideo(video, performance.now());
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 미러 모드일 때 스켈레톤 좌표도 좌우 반전하여 비디오와 정확히 일치시킴
+        ctx.save();
+        if (chkMirror.checked) {
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+        }
+
+        if (results.landmarks && results.landmarks.length > 0) {
+          currentLandmarks = results.landmarks[0];
+
+          // 관절 연결선 및 랜드마크 포인트 그리기
+          drawingUtils.drawConnectors(currentLandmarks, PoseLandmarker.POSE_CONNECTIONS, {
+            color: "rgba(56, 189, 248, 0.75)",
+            lineWidth: 3
+          });
+          drawingUtils.drawLandmarks(currentLandmarks, {
+            color: "#f43f5e",
+            fillColor: "#ffffff",
+            lineWidth: 1.5,
+            radius: 3.5
+          });
+        }
+        ctx.restore();
+
+        // 캘리브레이션 완료 후 기준선 및 실시간 수치 계산 (텍스트는 반전되지 않도록 restore 이후 그리기)
+        if (isStep1Done && currentLandmarks) {
+          // 1) 바닥 기준선 (빨강)
+          drawGuideLine(floorY, "#f43f5e", "바닥 기준선 (0cm)", false, false);
+
+          // 2) 목표 네트 높이 기준선 (호박색/금색)
+          const netVal = parseFloat(netHeightInput.value) || 230;
+          const netNormY = floorY - (netVal / cmPerNormY);
+          drawGuideLine(netNormY, "#fbbf24", `목표 네트 (${netVal}cm)`, true, true);
+
+          // 3) 2단계 완료 시 스탠딩 리치 기준선 (청록색)
+          if (isStep2Done) {
+            drawGuideLine(standingReachY, "#2dd4bf", `스탠딩 리치 (${standingReachCm.toFixed(1)}cm)`, true, false);
+          }
+
+          // 현재 손끝 및 골반 위치 계산
+          const currentHandY = Math.min(currentLandmarks[19].y, currentLandmarks[20].y);
+          const currentHipY = (currentLandmarks[23].y + currentLandmarks[24].y) / 2;
+          const currentFootY = Math.max(
+            currentLandmarks[29].y, currentLandmarks[30].y,
+            currentLandmarks[31].y, currentLandmarks[32].y
+          );
+
+          const currentReachCm = Math.max(0, (floorY - currentHandY) * cmPerNormY);
+          const currentSargentCm = isStep2Done ? Math.max(0, currentReachCm - standingReachCm) : 0;
+          const currentHipJumpCm = Math.max(0, (baseHipY - currentHipY) * cmPerNormY);
+
+          // HUD 실시간 손끝 높이 표시
+          document.getElementById("hudCurrentReach").innerText = `현재 손끝: ${currentReachCm.toFixed(1)} cm`;
+
+          // 점프 측정 모드 로직 (이륙 -> 최고점 갱신 -> 착지 시 로그 기록)
+          if (isMeasuring && isStep2Done) {
+            // 발과 골반이 기준 위치보다 일정 수준(약 12cm) 이상 떠오르면 점프(체공) 상태로 판정
+            const footLiftCm = (floorY - currentFootY) * cmPerNormY;
+            const isJumpingNow = (currentHipJumpCm > 12.0 && footLiftCm > 8.0);
+
+            if (isJumpingNow) {
+              if (!isAirborne) {
+                // 점프 이륙 시작! 이번 점프의 피크 초기화
+                isAirborne = true;
+                currentJumpPeakReachCm = currentReachCm;
+                currentJumpPeakSargentCm = currentSargentCm;
+                currentJumpPeakHipCm = currentHipJumpCm;
+                currentJumpPeakHandY = currentHandY;
+                
+                document.getElementById("jumpPhaseStatus").innerText = "체공 중 (측정 중)";
+                document.getElementById("jumpPhaseStatus").className = "text-xs font-extrabold text-amber-400";
+              } else {
+                // 체공 중 최고점 갱신
+                if (currentReachCm > currentJumpPeakReachCm) {
+                  currentJumpPeakReachCm = currentReachCm;
+                  currentJumpPeakSargentCm = currentSargentCm;
+                  currentJumpPeakHandY = currentHandY;
+                }
+                if (currentHipJumpCm > currentJumpPeakHipCm) {
+                  currentJumpPeakHipCm = currentHipJumpCm;
+                }
+              }
+
+              // 전체 최고 기록(Best) 실시간 업데이트
+              if (currentJumpPeakReachCm > bestReachCm) {
+                bestReachCm = currentJumpPeakReachCm;
+                bestPeakHandY = currentJumpPeakHandY;
+                document.getElementById("kpiMaxReach").innerText = bestReachCm.toFixed(1);
+                updateNetDiffBadge(bestReachCm);
+              }
+              if (currentJumpPeakSargentCm > bestSargentCm) {
+                bestSargentCm = currentJumpPeakSargentCm;
+                document.getElementById("kpiMaxSargent").innerText = bestSargentCm.toFixed(1);
+              }
+              if (currentJumpPeakHipCm > bestHipJumpCm) {
+                bestHipJumpCm = currentJumpPeakHipCm;
+                document.getElementById("kpiMaxHipJump").innerText = bestHipJumpCm.toFixed(1);
+              }
+
+            } else if (isAirborne) {
+              // 착지 완료! 유효한 점프(서전트 10cm 이상 또는 골반 상승 12cm 이상)인 경우 로그에 저장
+              isAirborne = false;
+              document.getElementById("jumpPhaseStatus").innerText = "착지 완료";
+              document.getElementById("jumpPhaseStatus").className = "text-xs font-bold text-emerald-400";
+
+              if (currentJumpPeakHipCm >= 12.0) {
+                const netVal = parseFloat(netHeightInput.value) || 230;
+                const timeStr = new Date().toTimeString().slice(0, 8);
+                jumpRecords.push({
+                  id: jumpRecords.length + 1,
+                  time: timeStr,
+                  reachCm: currentJumpPeakReachCm,
+                  sargentCm: currentJumpPeakSargentCm,
+                  hipJumpCm: currentJumpPeakHipCm,
+                  netDiffCm: currentJumpPeakReachCm - netVal
+                });
+                renderJumpLogs();
+                showToast(`#${jumpRecords.length} 점프 기록! 최고 타점: ${currentJumpPeakReachCm.toFixed(1)}cm (서전트 ${currentJumpPeakSargentCm.toFixed(1)}cm)`, "success");
+              }
+            }
+          }
+
+          // 4) 최고 타점 도달선 표시 (하늘색 점선)
+          if (bestReachCm > 0) {
+            drawGuideLine(bestPeakHandY, "#38bdf8", `최고 타점 (${bestReachCm.toFixed(1)}cm)`, true, true);
+          }
+        }
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+  </script>
+</body>
+</html>
