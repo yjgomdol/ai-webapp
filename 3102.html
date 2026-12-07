@@ -1,0 +1,54 @@
+
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 골프 스윙 코치</title>
+<style>
+body{margin:0;background:#f2f7f3;color:#183126;font-family:system-ui,"Noto Sans KR",sans-serif}main{max-width:1050px;margin:auto;padding:22px 15px}.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:15px}.card{background:white;border:1px solid #dce8df;border-radius:17px;padding:15px}.stage{position:relative;aspect-ratio:4/3;background:#18251e;border-radius:12px;overflow:hidden}video,canvas{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;transform:scaleX(-1)}button,select{padding:11px;border:0;border-radius:10px;margin:7px 5px 0 0;font-weight:bold}button{background:#176b45;color:white}button:disabled{opacity:.5}.muted{color:#65766d;font-size:13px}.metric{margin:14px 0}.head{display:flex;justify-content:space-between;font-size:14px}.bar{height:8px;background:#e9f0eb;border-radius:8px;margin-top:5px}.bar i{display:block;height:100%;background:#369768;border-radius:8px;width:0}.score{font-size:42px;font-weight:800;color:#176b45}.panel{background:#f2f8f4;padding:11px;border-radius:11px;margin-top:10px;font-size:13px;line-height:1.5}.placeholder{position:absolute;inset:0;display:grid;place-items:center;color:white;text-align:center}@media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style>
+<main><h1>🏌️ AI 골프 스윙 코치</h1><p class="muted">어드레스 어깨 기울기 · 백스윙 리드팔 펴짐 · 머리 움직임 분석</p>
+<div class="grid"><section class="card"><div class="stage"><video id="v" autoplay muted playsinline></video><canvas id="c"></canvas><div id="ph" class="placeholder">카메라 시작을 눌러주세요<br>머리부터 발끝까지 화면에 나오게 해주세요.</div></div>
+<p class="muted">스윙 방향 <select id="hand"><option value="R">오른손잡이</option><option value="L">왼손잡이</option></select></p>
+<button id="start">카메라 시작</button><button id="cal" disabled>어드레스 기준 저장</button><button id="reset" disabled>기준 초기화</button><p id="status" class="muted">정면에서 어드레스 자세를 취하고 기준을 저장하세요.</p>
+<p class="muted">정면 촬영을 권장합니다. 어깨 기울기 측정은 카메라 각도에 영향을 받습니다.</p></section>
+<aside class="card"><h2>종합 자세 점수</h2><div class="score"><span id="total">--</span><small style="font-size:15px"> / 100점</small></div><b id="grade">분석 대기 중</b>
+<div class="metric"><div class="head"><span>어드레스 어깨 기울기</span><b id="sv">--</b></div><div class="bar"><i id="sb"></i></div></div>
+<div class="metric"><div class="head"><span>백스윙 리드팔 펴짐</span><b id="av">--</b></div><div class="bar"><i id="ab"></i></div></div>
+<div class="metric"><div class="head"><span>머리 고정 안정성</span><b id="hv">--</b></div><div class="bar"><i id="hb"></i></div></div>
+<div class="metric"><div class="head"><span>상체 기울기 참고</span><b id="tv">--</b></div><div class="bar"><i id="tb"></i></div></div>
+<div class="panel"><b>① 오른쪽 어깨가 내려갔는지</b><p id="st">어드레스 기준 저장 후 어깨 높이를 비교합니다.</p></div>
+<div class="panel"><b>② 백스윙 때 왼팔이 펴지는지</b><p id="at">오른손잡이는 왼팔, 왼손잡이는 오른팔을 리드팔로 분석합니다.</p></div>
+<div class="panel"><b>③ 머리 고정</b><p id="ht">어드레스 기준 대비 머리 위치 변화를 추적합니다.</p></div>
+<div class="panel" id="advice">점수는 2D 영상 기반 참고용입니다. 개인 체형과 스윙 스타일에 따라 적절한 자세는 달라질 수 있습니다.</div></aside></div></main>
+<script type="module">
+import{FilesetResolver,PoseLandmarker}from"https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const $=x=>document.getElementById(x),v=$("v"),c=$("c"),ctx=c.getContext("2d");
+let pose,stream,run=false,last=-1,base=null,lmNow=null,headMax=0,armMin=180;
+const pairs=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}),d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function ang(a,b,z){let x={x:a.x-b.x,y:a.y-b.y},y={x:z.x-b.x,y:z.y-b.y},q=Math.hypot(x.x,x.y)*Math.hypot(y.x,y.y);return q?Math.acos(Math.max(-1,Math.min(1,(x.x*y.x+x.y*y.y)/q)))*180/Math.PI:0}
+function good(l,ids){return ids.every(i=>l[i]&&(l[i].visibility??1)>.5)}
+function tilt(l){return Math.atan2(l[12].y-l[11].y,Math.abs(l[12].x-l[11].x)) * 180/Math.PI}
+function set(n,s){$(n+"v").textContent=s==null?"--":Math.round(s)+"점";$(n+"b").style.width=(s==null?0:Math.max(0,Math.min(100,s)))+"%"}
+function draw(l){c.width=v.videoWidth;c.height=v.videoHeight;ctx.clearRect(0,0,c.width,c.height);if(!l)return;ctx.strokeStyle="#5de39a";ctx.lineWidth=3;for(let [a,b]of pairs)if(l[a]&&l[b]&&(l[a].visibility??1)>.4&&(l[b].visibility??1)>.4){ctx.beginPath();ctx.moveTo(l[a].x*c.width,l[a].y*c.height);ctx.lineTo(l[b].x*c.width,l[b].y*c.height);ctx.stroke()}ctx.fillStyle="#fff36b";for(let i of[0,11,12,13,14,15,16,23,24])if(l[i]&&(l[i].visibility??1)>.4){ctx.beginPath();ctx.arc(l[i].x*c.width,l[i].y*c.height,6,0,7);ctx.fill()}}
+function analyze(l){if(!good(l,[0,11,12,13,14,15,16,23,24]))return;
+let lead=$("hand").value==="R"?[11,13,15]:[12,14,16],shoulder=mid(l[11],l[12]),width=Math.max(.001,d(l[11],l[12]));
+let elbow=ang(l[lead[0]],l[lead[1]],l[lead[2]]),wrist=l[lead[2]],back=wrist.y<shoulder.y+.035;
+if(back)armMin=Math.min(armMin,elbow);
+let head=null,hs=null;if(base){let rel={x:(l[0].x-shoulder.x)/width,y:(l[0].y-shoulder.y)/width};headMax=Math.max(headMax,d(rel,base.head));hs=Math.max(0,100-headMax*260)}
+let shs=base?Math.max(0,100-Math.abs(tilt(l)-base.tilt)*5):null;
+let arms=Math.max(0,Math.min(100,(armMin-120)*1.8));
+let trunk=mid(l[11],l[12]),hip=mid(l[23],l[24]),trunkAngle=Math.atan2(Math.abs(trunk.x-hip.x),Math.abs(trunk.y-hip.y))*180/Math.PI,ts=Math.max(0,100-Math.abs(trunkAngle-18)*2);
+let scores=[arms,ts];if(shs!=null)scores.push(shs);if(hs!=null)scores.push(hs);let total=Math.round(scores.reduce((a,b)=>a+b,0)/scores.length);
+$("total").textContent=total;$("grade").textContent=total>=85?"안정적인 자세 지표":total>=70?"조금 더 점검해 보세요":"기본 자세를 천천히 점검해 보세요";
+set("s",shs);set("a",arms);set("h",hs);set("t",ts);
+$("st").textContent=base?`기준 어깨 기울기 ${base.tilt.toFixed(1)}°, 현재 ${tilt(l).toFixed(1)}°. 오른쪽 어깨가 상대적으로 낮은지 정면 영상으로 확인하세요.`:"어드레스 자세에서 기준 저장을 눌러주세요.";
+$("at").textContent=`현재 리드팔 팔꿈치 각도 ${elbow.toFixed(0)}°. 백스윙 감지 구간 최소 각도 ${armMin===180?"아직 감지 전":armMin.toFixed(0)+"°"}. 팔꿈치를 억지로 잠그지 말고 편안하게 길게 유지하세요.`;
+$("ht").textContent=base?`기준 대비 최대 머리 위치 변화 ${headMax.toFixed(2)} (어깨 너비 단위).`:"어드레스 기준을 저장하면 머리 움직임을 비교합니다.";
+let notes=[];if(shs!=null&&shs<70)notes.push("어깨 기울기가 저장한 어드레스 기준과 달라요.");if(arms<70)notes.push("백스윙에서 리드팔이 많이 굽혀지는지 확인하세요.");if(hs!=null&&hs<70)notes.push("머리 위치 변화가 커요. 균형을 점검하세요.");$("advice").textContent=notes.join(" ")||"현재 인식된 지표가 저장한 기준에 비교적 가깝습니다. 통증이 없는 범위에서 자연스럽게 스윙하세요.";
+}
+function loop(){if(!run)return;if(v.currentTime!==last){last=v.currentTime;let r=pose.detectForVideo(v,performance.now());lmNow=r.landmarks?.[0]||null;draw(lmNow);if(lmNow)analyze(lmNow)}requestAnimationFrame(loop)}
+$("start").onclick=async()=>{try{$("start").disabled=true;$("status").textContent="AI 모델 불러오는 중...";let fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");pose=await PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:"GPU"},runningMode:"VIDEO",numPoses:1});stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:1280,height:720},audio:false});v.srcObject=stream;await v.play();$("ph").style.display="none";run=true;$("cal").disabled=false;$("reset").disabled=false;$("status").textContent="어드레스 자세를 취하고 기준 저장을 누르세요.";loop()}catch(e){console.error(e);$("status").textContent="카메라 권한, 인터넷 연결을 확인하세요. HTTPS 또는 localhost에서 실행해야 합니다.";$("start").disabled=false}};
+$("cal").onclick=()=>{if(!lmNow||!good(lmNow,[0,11,12])){$("status").textContent="얼굴과 양쪽 어깨가 잘 보이게 해주세요.";return}let s=mid(lmNow[11],lmNow[12]),w=Math.max(.001,d(lmNow[11],lmNow[12]));base={head:{x:(lmNow[0].x-s.x)/w,y:(lmNow[0].y-s.y)/w},tilt:tilt(lmNow)};headMax=0;armMin=180;$("status").textContent="어드레스 기준 저장 완료! 스윙해 보세요."};
+$("reset").onclick=()=>{base=null;headMax=0;armMin=180;$("status").textContent="기준을 초기화했습니다. 다시 어드레스 기준을 저장하세요."};
+window.addEventListener("beforeunload",()=>{run=false;stream?.getTracks().forEach(t=>t.stop())});
+</script></html>
