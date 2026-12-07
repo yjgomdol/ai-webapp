@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AR 순발력 & 민첩성 트레이너 - MediaPipe PE</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans KR & Orbitron / Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      background-color: #060913;
+      color: #f8fafc;
+      overflow-x: hidden;
+      user-select: none;
+    }
+    .font-hud {
+      font-family: 'Inter', 'Noto Sans KR', sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    .canvas-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 75vh;
+      background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+      border-radius: 1.5rem;
+      overflow: hidden;
+      box-shadow: 0 0 40px rgba(6, 182, 212, 0.15), 0 25px 50px -12px rgba(0, 0, 0, 0.85);
+    }
+    @media (max-width: 768px) {
+      .canvas-stage {
+        aspect-ratio: 4 / 3;
+        max-height: 58vh;
+      }
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    /* 네온 글로우 버튼 효과 */
+    .neon-cyan-glow {
+      box-shadow: 0 0 20px rgba(34, 211, 238, 0.45);
+    }
+    .neon-lime-glow {
+      box-shadow: 0 0 20px rgba(163, 230, 53, 0.45);
+    }
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-cyan-400 selection:text-slate-950">
+
+  <!-- 상단 네온 스포츠 헤더 -->
+  <header class="bg-slate-950/90 border-b border-cyan-500/20 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cyan-400 via-sky-500 to-fuchsia-500 flex items-center justify-center text-slate-950 font-black text-xl shadow-lg">
+          ⚡
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-black tracking-tight text-white">
+              AR 핸드 터치 순발력 트레이너
+            </h1>
+            <span class="hidden sm:inline-block text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+              MediaPipe Pose
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">양손 모션 인식 기반 체육 수업 반응속도 · 순발력 측정 시스템</p>
+        </div>
+      </div>
+
+      <!-- 우측 상태 및 사운드/스켈레톤 토글 -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <div id="ai-status-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-amber-300">
+          <span id="ai-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+          <span id="ai-status-text">AI 엔진 로딩 중...</span>
+        </div>
+
+        <button id="btn-skeleton-toggle" title="팔/손 가이드 표시 전환"
+          class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-xs font-bold text-cyan-300 transition-all cursor-pointer">
+          ✋ 손 커서 ON
+        </button>
+
+        <button id="btn-sound-toggle" title="효과음 켜기/끄기"
+          class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-lime-500/40 text-xs font-bold text-lime-300 transition-all cursor-pointer">
+          🔊 효과음 ON
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 작업 공간 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    
+    <!-- 좌측/중앙 AR 스테이지 (8 컬럼) -->
+    <section class="lg:col-span-8 flex flex-col gap-3">
+      <div class="canvas-stage border-2 border-slate-800/90" id="stage-container">
+        <!-- 웹캠 비디오 (숨김 처리 후 캔버스에 거울 모드로 렌더링) -->
+        <video id="webcam" autoplay playsinline muted class="hidden"></video>
+        <canvas id="ar-canvas"></canvas>
+
+        <!-- 상단 HUD 오버레이: 점수, 콤보, 반응속도, 타이머 -->
+        <div class="absolute top-3 left-3 right-3 grid grid-cols-4 gap-2 sm:gap-3 pointer-events-none z-10">
+          <!-- 점수 -->
+          <div class="bg-slate-950/80 border border-cyan-500/30 backdrop-blur-md rounded-2xl px-3 py-2 text-center shadow-lg">
+            <div class="text-[10px] sm:text-xs font-bold text-cyan-300">현재 점수</div>
+            <div id="hud-score" class="text-xl sm:text-3xl font-black text-white font-hud">0</div>
+          </div>
+
+          <!-- 콤보 -->
+          <div class="bg-slate-950/80 border border-fuchsia-500/30 backdrop-blur-md rounded-2xl px-3 py-2 text-center shadow-lg">
+            <div class="text-[10px] sm:text-xs font-bold text-fuchsia-300">연속 콤보</div>
+            <div id="hud-combo" class="text-xl sm:text-3xl font-black text-fuchsia-400 font-hud">x1</div>
+          </div>
+
+          <!-- 평균 반응속도 -->
+          <div class="bg-slate-950/80 border border-lime-500/30 backdrop-blur-md rounded-2xl px-3 py-2 text-center shadow-lg">
+            <div class="text-[10px] sm:text-xs font-bold text-lime-300">평균 반응속도</div>
+            <div id="hud-reaction" class="text-xl sm:text-3xl font-black text-lime-400 font-hud">--<span class="text-xs ml-0.5">ms</span></div>
+          </div>
+
+          <!-- 남은 시간 -->
+          <div class="bg-slate-950/85 border border-amber-500/40 backdrop-blur-md rounded-2xl px-3 py-2 text-center shadow-lg">
+            <div class="text-[10px] sm:text-xs font-bold text-amber-300">남은 시간</div>
+            <div id="hud-timer" class="text-xl sm:text-3xl font-black text-white font-hud">30.0s</div>
+          </div>
+        </div>
+
+        <!-- 중앙 카운트다운 오버레이 (3, 2, 1, START!) -->
+        <div id="countdown-overlay" class="absolute inset-0 hidden items-center justify-center pointer-events-none z-20 bg-slate-950/40 backdrop-blur-[2px]">
+          <div id="countdown-text" class="text-7xl sm:text-9xl font-black text-cyan-300 drop-shadow-[0_0_30px_rgba(34,211,238,0.9)] font-hud animate-bounce">
+            3
+          </div>
+        </div>
+
+        <!-- 하단 가이드 배너 (대기/연습 상태일 때 표시) -->
+        <div id="practice-banner" class="absolute bottom-4 left-4 right-4 flex justify-center pointer-events-none z-10">
+          <div class="px-5 py-2.5 rounded-2xl bg-slate-950/85 border border-cyan-500/40 backdrop-blur-md text-center shadow-2xl">
+            <p id="practice-banner-text" class="text-xs sm:text-base font-extrabold text-cyan-200">
+              ✋ 자유 연습 모드: 양손을 뻗어 화면 곳곳의 타겟을 터치해 보세요! 준비되면 [훈련 시작하기]를 누르세요.
+            </p>
+          </div>
+        </div>
+
+        <!-- 초기 웹캠 권한 및 로딩 오버레이 -->
+        <div id="camera-setup-overlay" class="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center z-30">
+          <div id="loading-spinner" class="w-14 h-14 border-4 border-cyan-500/30 border-t-cyan-400 rounded-full animate-spin mb-4"></div>
+          <h2 id="setup-title" class="text-xl sm:text-2xl font-black text-white mb-2">MediaPipe AI 포즈 엔진 준비 중</h2>
+          <p id="setup-desc" class="text-sm sm:text-base text-slate-300 max-w-md mb-6 leading-relaxed">
+            웹캠을 통해 양손의 위치를 실시간으로 추적합니다.<br/>
+            양팔을 뻗었을 때 화면 전체에 손이 닿도록 카메라에서 <strong>1.5~2m</strong> 떨어져 서주세요.
+          </p>
+          <button id="btn-start-camera" disabled
+            class="px-7 py-4 rounded-2xl bg-gradient-to-r from-cyan-400 to-lime-400 hover:brightness-110 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 text-slate-950 font-black text-base sm:text-lg shadow-xl transition-all cursor-pointer">
+            잠시만 기다려주세요...
+          </button>
+          <div id="camera-error-box" class="hidden mt-4 max-w-md bg-rose-950/80 border border-rose-500/50 rounded-xl p-4 text-left">
+            <p class="text-rose-300 font-bold text-sm mb-1">⚠️ 카메라 연결 오류</p>
+            <p id="camera-error-detail" class="text-xs text-rose-200 leading-relaxed"></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하단 메인 액션 컨트롤 바 -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+        <div class="flex items-center gap-2.5 flex-1 sm:flex-initial">
+          <button id="btn-game-start" disabled
+            class="flex-1 sm:flex-initial px-6 py-3.5 rounded-xl bg-gradient-to-r from-cyan-400 to-lime-400 hover:brightness-110 disabled:opacity-40 text-slate-950 font-black text-base shadow-lg neon-cyan-glow transition-all active:scale-95 cursor-pointer">
+            🚀 훈련 시작하기
+          </button>
+          <button id="btn-game-stop" disabled
+            class="px-4 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-bold text-sm border border-slate-700 transition-all active:scale-95 cursor-pointer">
+            ↺ 중단/초기화
+          </button>
+        </div>
+
+        <!-- 현재 선택된 설정 요약 배지 -->
+        <div class="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-300 bg-slate-950/80 px-4 py-2.5 rounded-xl border border-slate-800">
+          <span class="text-cyan-400">훈련 설정:</span>
+          <span id="active-mode-label" class="text-white font-black">핸드 터치 (30초 · 보통)</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 우측 설정 패널 & 학급 순위표 (4 컬럼) -->
+    <aside class="lg:col-span-4 flex flex-col gap-4">
+      
+      <!-- 1. 훈련 시간 & 난이도 설정 카드 -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <h3 class="text-base font-black text-white flex items-center gap-2">
+            <span>⚙️</span> 핸드 터치 훈련 설정
+          </h3>
+          <span class="text-[11px] font-bold text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded-md">순발력 측정</span>
+        </div>
+
+        <!-- 시간 & 속도(난이도) 선택 -->
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-400 mb-1.5">1) 제한 시간</label>
+            <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800" id="duration-selector">
+              <button data-sec="30" class="dur-btn py-2 rounded-lg text-xs font-black bg-cyan-400 text-slate-950 cursor-pointer">30초</button>
+              <button data-sec="45" class="dur-btn py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer">45초</button>
+              <button data-sec="60" class="dur-btn py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer">60초</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-400 mb-1.5">2) 타겟 속도/크기</label>
+            <div class="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800" id="difficulty-selector">
+              <button data-diff="normal" class="diff-btn py-2 rounded-lg text-xs font-black bg-lime-400 text-slate-950 cursor-pointer">보통</button>
+              <button data-diff="fast" class="diff-btn py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer">빠름 ⚡</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 타겟 점수 범례 -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1.5">
+          <div class="text-[11px] font-bold text-slate-400 mb-1">🎯 타겟 종류 & 득점 규칙</div>
+          <div class="flex items-center justify-between text-xs">
+            <span class="flex items-center gap-2 font-bold text-cyan-300">
+              <span class="w-3 h-3 rounded-full bg-cyan-400 inline-block shadow-[0_0_8px_#22d3ee]"></span> 일반 타겟 (양손 터치)
+            </span>
+            <span class="font-hud font-bold text-slate-300">+100점</span>
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <span class="flex items-center gap-2 font-bold text-fuchsia-400">
+              <span class="w-3 h-3 rounded-full bg-fuchsia-500 inline-block shadow-[0_0_8px_#d946ef]"></span> 스피드 타겟 (빠른 터치 보너스)
+            </span>
+            <span class="font-hud font-bold text-slate-300">최대 +250점</span>
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <span class="flex items-center gap-2 font-bold text-amber-300">
+              <span class="w-3 h-3 rounded-full bg-amber-400 inline-block shadow-[0_0_8px_#fbbf24]"></span> 골드 보너스 타겟
+            </span>
+            <span class="font-hud font-bold text-slate-300">+300점</span>
+          </div>
+        </div>
+
+        <!-- 간단한 수업 안내 -->
+        <div class="bg-slate-800/40 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 space-y-1 leading-relaxed">
+          <div class="font-bold text-white">📌 플레이 방법</div>
+          <p>• 화면 상단과 좌우 곳곳에 나타나는 타겟을 <strong>왼손 또는 오른손</strong>으로 빠르게 터치하세요.</p>
+          <p>• 연속으로 빠르게 터치하면 <strong>콤보(최대 x10)</strong>가 올라 점수가 크게 증가합니다.</p>
+        </div>
+      </div>
+
+      <!-- 2. 학급 실시간 기록 순위표 (Leaderboard) -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-3">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <h3 class="text-base font-black text-white flex items-center gap-2">
+            <span>🏆</span> 우리 반 순발력 랭킹 TOP 5
+          </h3>
+          <button id="btn-clear-ranking" class="text-[11px] font-bold text-slate-400 hover:text-rose-400 transition-colors cursor-pointer">
+            기록 초기화
+          </button>
+        </div>
+
+        <div id="leaderboard-list" class="space-y-2 max-h-60 overflow-y-auto pr-1">
+          <!-- JS로 렌더링됨 -->
+        </div>
+      </div>
+
+    </aside>
+  </main>
+
+  <!-- 훈련 종료 결과 요약 & 랭킹 등록 모달 -->
+  <div id="summary-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-md hidden items-center justify-center p-4 z-50">
+    <div class="bg-slate-900 border-2 border-cyan-400/50 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden">
+      <!-- 상단 장식 바 -->
+      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-lime-400"></div>
+
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <span id="modal-mode-tag" class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300">핸드 터치 · 30초</span>
+          <h2 class="text-2xl font-black text-white mt-1.5">훈련 완료! 결과 리포트</h2>
+        </div>
+        <!-- 등급 배지 (S, A, B, C) -->
+        <div class="w-16 h-16 rounded-2xl bg-slate-950 border-2 border-amber-400 flex flex-col items-center justify-center shadow-lg">
+          <span class="text-[10px] font-bold text-slate-400">등급</span>
+          <span id="modal-grade" class="text-3xl font-black text-amber-400 font-hud">S</span>
+        </div>
+      </div>
+
+      <!-- 핵심 지표 그리드 -->
+      <div class="grid grid-cols-2 gap-3 mb-5">
+        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 text-center">
+          <div class="text-xs font-bold text-slate-400">최종 점수</div>
+          <div id="modal-score" class="text-3xl font-black text-cyan-400 font-hud mt-0.5">0</div>
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 text-center">
+          <div class="text-xs font-bold text-slate-400">평균 반응속도</div>
+          <div id="modal-reaction" class="text-3xl font-black text-lime-400 font-hud mt-0.5">0ms</div>
+          <div id="modal-best-reaction" class="text-[11px] font-bold text-slate-400 mt-0.5">최고 기록: --ms</div>
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 text-center">
+          <div class="text-xs font-bold text-slate-400">터치 성공 개수</div>
+          <div id="modal-hits" class="text-2xl font-black text-white font-hud mt-0.5">0 회</div>
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 text-center">
+          <div class="text-xs font-bold text-slate-400">최대 연속 콤보</div>
+          <div id="modal-max-combo" class="text-2xl font-black text-fuchsia-400 font-hud mt-0.5">x1</div>
+        </div>
+      </div>
+
+      <!-- 학생 이름 입력 및 순위표 등록 -->
+      <div class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 mb-5">
+        <label for="student-name-input" class="block text-xs font-bold text-slate-300 mb-2">
+          🏅 순위표에 기록 등록 (학번/이름 입력)
+        </label>
+        <div class="flex gap-2">
+          <input id="student-name-input" type="text" maxlength="16" placeholder="예: 1반 김민준"
+            class="flex-1 bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white outline-none" />
+          <button id="btn-save-score"
+            class="px-4 py-2.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-slate-950 font-black text-sm transition-all cursor-pointer">
+            기록 저장
+          </button>
+        </div>
+        <p id="save-confirm-msg" class="text-xs text-lime-400 font-bold mt-1.5 hidden">✅ 순위표에 등록되었습니다!</p>
+      </div>
+
+      <div class="flex gap-3">
+        <button id="btn-modal-retry"
+          class="flex-1 py-3.5 rounded-xl bg-gradient-to-r from-cyan-400 to-lime-400 hover:brightness-110 text-slate-950 font-black text-base transition-all cursor-pointer">
+          🔄 바로 다시 도전
+        </button>
+        <button id="btn-modal-close"
+          class="px-5 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition-all cursor-pointer">
+          닫기
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MediaPipe Pose Landmarker & 게임 엔진 스크립트 -->
+  <script type="module">
+    import {
+      PoseLandmarker,
+      FilesetResolver
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+    // =========================================================
+    // 1. DOM 요소 참조 및 초기 설정
+    // =========================================================
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("ar-canvas");
+    const ctx = canvas.getContext("2d");
+
+    const aiStatusDot = document.getElementById("ai-status-dot");
+    const aiStatusText = document.getElementById("ai-status-text");
+    const cameraSetupOverlay = document.getElementById("camera-setup-overlay");
+    const loadingSpinner = document.getElementById("loading-spinner");
+    const setupTitle = document.getElementById("setup-title");
+    const btnStartCamera = document.getElementById("btn-start-camera");
+    const cameraErrorBox = document.getElementById("camera-error-box");
+    const cameraErrorDetail = document.getElementById("camera-error-detail");
+
+    const hudScore = document.getElementById("hud-score");
+    const hudCombo = document.getElementById("hud-combo");
+    const hudReaction = document.getElementById("hud-reaction");
+    const hudTimer = document.getElementById("hud-timer");
+    const countdownOverlay = document.getElementById("countdown-overlay");
+    const countdownText = document.getElementById("countdown-text");
+    const practiceBanner = document.getElementById("practice-banner");
+
+    const btnGameStart = document.getElementById("btn-game-start");
+    const btnGameStop = document.getElementById("btn-game-stop");
+    const btnSkeletonToggle = document.getElementById("btn-skeleton-toggle");
+    const btnSoundToggle = document.getElementById("btn-sound-toggle");
+    const activeModeLabel = document.getElementById("active-mode-label");
+
+    const leaderboardList = document.getElementById("leaderboard-list");
+    const btnClearRanking = document.getElementById("btn-clear-ranking");
+
+    const summaryModal = document.getElementById("summary-modal");
+    const btnSaveScore = document.getElementById("btn-save-score");
+    const studentNameInput = document.getElementById("student-name-input");
+    const saveConfirmMsg = document.getElementById("save-confirm-msg");
+    const btnModalRetry = document.getElementById("btn-modal-retry");
+    const btnModalClose = document.getElementById("btn-modal-close");
+
+    // 게임 전역 상태 (순수 핸드 터치 전용)
+    const game = {
+      cameraReady: false,
+      phase: "practice",    // 'practice' | 'countdown' | 'playing' | 'finished'
+      duration: 30,         // 30 | 45 | 60
+      difficulty: "normal", // 'normal' | 'fast'
+      showSkeleton: true,
+      soundEnabled: true,
+
+      timeRemaining: 30,
+      lastFrameTime: 0,
+
+      // 세션 통계
+      score: 0,
+      hits: 0,
+      combo: 1,
+      maxCombo: 1,
+      lastHitTimestamp: 0,
+      reactionTimes: [], // 각 타겟 생성 후 손 터치까지 걸린 ms 배열
+
+      // 캔버스 엔티티
+      targets: [],
+      particles: [],
+      floatingTexts: [],
+      lastSummary: null
+    };
+
+    let poseLandmarker = null;
+
+    // =========================================================
+    // 2. Web Audio API 효과음 엔진 (외부 사운드 파일 불필요)
+    // =========================================================
+    let audioCtx = null;
+
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function playTone(freq, duration = 0.1, type = "sine", volume = 0.2) {
+      if (!game.soundEnabled) return;
+      try {
+        ensureAudioContext();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {
+        // 오디오 정책 예외 무시
+      }
+    }
+
+    function playHitSound(targetType, combo) {
+      const baseFreq = Math.min(480 + combo * 40, 1000);
+      if (targetType === "gold") {
+        playTone(660, 0.08, "triangle", 0.25);
+        setTimeout(() => playTone(880, 0.1, "triangle", 0.25), 60);
+        setTimeout(() => playTone(1174, 0.16, "sine", 0.25), 120);
+      } else if (targetType === "speed") {
+        playTone(baseFreq * 1.15, 0.08, "sawtooth", 0.18);
+        setTimeout(() => playTone(baseFreq * 1.4, 0.14, "triangle", 0.22), 55);
+      } else {
+        playTone(baseFreq, 0.09, "triangle", 0.22);
+        setTimeout(() => playTone(baseFreq * 1.25, 0.12, "sine", 0.22), 50);
+      }
+    }
+
+    function playCountdownBeep(isGo) {
+      if (isGo) {
+        playTone(880, 0.28, "triangle", 0.3);
+      } else {
+        playTone(440, 0.14, "sine", 0.22);
+      }
+    }
+
+    function playFinishWhistle() {
+      playTone(587.33, 0.14, "sine", 0.28);
+      setTimeout(() => playTone(739.99, 0.14, "sine", 0.28), 130);
+      setTimeout(() => playTone(880, 0.35, "sine", 0.28), 260);
+    }
+
+    // =========================================================
+    // 3. MediaPipe Pose Landmarker 초기화
+    // =========================================================
+    async function initMediaPipe() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.5,
+          minPosePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+
+        aiStatusDot.className = "w-2.5 h-2.5 rounded-full bg-lime-400";
+        aiStatusText.textContent = "AI 엔진 준비 완료";
+        loadingSpinner.classList.add("hidden");
+        setupTitle.textContent = "웹캠을 연결해 주세요";
+        btnStartCamera.disabled = false;
+        btnStartCamera.textContent = "📷 카메라 켜고 준비하기";
+      } catch (err) {
+        console.error("MediaPipe 초기화 실패:", err);
+        aiStatusDot.className = "w-2.5 h-2.5 rounded-full bg-rose-500";
+        aiStatusText.textContent = "AI 로딩 실패";
+        loadingSpinner.classList.add("hidden");
+        cameraErrorBox.classList.remove("hidden");
+        cameraErrorDetail.textContent =
+          "MediaPipe AI 모델을 불러오지 못했습니다. 인터넷 연결 상태를 확인한 뒤 페이지를 새로고침해 주세요.";
+      }
+    }
+
+    // =========================================================
+    // 4. 웹캠 활성화 및 실시간 추적 시작
+    // =========================================================
+    async function startWebcam() {
+      ensureAudioContext();
+      if (!poseLandmarker) return;
+
+      try {
+        btnStartCamera.disabled = true;
+        btnStartCamera.textContent = "카메라 연결 중...";
+        cameraErrorBox.classList.add("hidden");
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            facingMode: "user"
+          },
+          audio: false
+        });
+
+        video.srcObject = stream;
+        await new Promise((resolve) => {
+          video.onloadedmetadata = () => {
+            video.play();
+            resolve();
+          };
+        });
+
+        game.cameraReady = true;
+        cameraSetupOverlay.classList.add("hidden");
+        aiStatusDot.className = "w-2.5 h-2.5 rounded-full bg-lime-400 animate-pulse";
+        aiStatusText.textContent = "양손 모션 추적 중";
+
+        btnGameStart.disabled = false;
+        btnGameStop.disabled = false;
+
+        game.lastFrameTime = performance.now();
+        requestAnimationFrame(gameLoop);
+      } catch (err) {
+        console.error("웹캠 접근 오류:", err);
+        btnStartCamera.disabled = false;
+        btnStartCamera.textContent = "📷 카메라 다시 연결";
+        cameraErrorBox.classList.remove("hidden");
+        cameraErrorDetail.textContent =
+          "카메라 권한이 거부되었거나 사용 가능한 웹캠을 찾을 수 없습니다. 브라우저 주소창 왼쪽의 카메라 권한을 '허용'으로 변경해 주세요.";
+      }
+    }
+
+    // =========================================================
+    // 5. 순수 핸드 터치 전용 타겟 생성 엔진
+    // =========================================================
+    function spawnTarget(w, h) {
+      const isFast = game.difficulty === "fast";
+      const baseRadius = Math.max(36, Math.min(w, h) * (isFast ? 0.056 : 0.068));
+
+      // 타겟 특수 속성 결정 (일반 60%, 스피드 보너스 25%, 골드 보너스 15%)
+      const typeRoll = Math.random();
+      let targetType = "normal";
+      let color = "#22d3ee"; // cyan-400
+      let basePoints = 100;
+      let lifetime = isFast ? 3200 : 4500;
+      let actionLabel = "TOUCH";
+
+      if (typeRoll > 0.85) {
+        targetType = "gold";
+        color = "#fbbf24"; // amber-400
+        basePoints = 300;
+        lifetime = isFast ? 2800 : 3800;
+        actionLabel = "GOLD!";
+      } else if (typeRoll > 0.60) {
+        targetType = "speed";
+        color = "#e879f9"; // fuchsia-400
+        basePoints = 250;
+        lifetime = isFast ? 2400 : 3400;
+        actionLabel = "SPEED!";
+      }
+
+      // 서서 양손을 뻗어 닿을 수 있는 화면 상단·중단 전체 영역 (x: 12%~88%, y: 15%~78%)
+      let x = w * (0.12 + Math.random() * 0.76);
+      let y = h * (0.15 + Math.random() * 0.63);
+
+      // 기존 타겟과 너무 겹치지 않도록 최대 8회 위치 재탐색
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const overlaps = game.targets.some(
+          (existing) => Math.hypot(existing.x - x, existing.y - y) < baseRadius * 2.5
+        );
+        if (!overlaps) break;
+        x = w * (0.12 + Math.random() * 0.76);
+        y = h * (0.15 + Math.random() * 0.63);
+      }
+
+      game.targets.push({
+        id: Math.random(),
+        type: targetType,
+        x,
+        y,
+        radius: baseRadius,
+        color,
+        basePoints,
+        actionLabel,
+        spawnTime: performance.now(),
+        lifetime,
+        scale: 0.15
+      });
+    }
+
+    // =========================================================
+    // 6. 터치 성공 파티클 & 점수 플로팅 이펙트 생성
+    // =========================================================
+    function spawnHitEffects(x, y, color, mainText, reactionMs) {
+      for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16;
+        const speed = 3 + Math.random() * 5.5;
+        game.particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: 4 + Math.random() * 4,
+          alpha: 1,
+          color
+        });
+      }
+
+      game.floatingTexts.push({
+        x,
+        y: y - 10,
+        vy: -1.6,
+        alpha: 1,
+        color,
+        mainText,
+        subText: `${reactionMs}ms`
+      });
+    }
+
+    // =========================================================
+    // 7. 상체 팔 스켈레톤 및 양손(왼손/오른손) 커서 시각화
+    // =========================================================
+    const ARM_CONNECTIONS = [
+      [11, 12], // 양어깨
+      [11, 13], [13, 15], // 왼팔
+      [12, 14], [14, 16]  // 오른팔
+    ];
+
+    // 충돌 판정용 양손 랜드마크 (15:왼손목, 16:오른손목, 17:왼새끼, 18:오른새끼, 19:왼검지, 20:오른검지)
+    const HAND_LANDMARK_INDICES = [15, 16, 17, 18, 19, 20];
+
+    function getHandCenters(landmarks, w, h) {
+      const hands = [];
+
+      // 왼손 중심 계산 (손목 15, 새끼 17, 검지 19 평균 -> 손바닥 중앙)
+      const leftPts = [15, 17, 19].map((i) => landmarks[i]).filter((lm) => lm && lm.visibility > 0.45);
+      if (leftPts.length > 0) {
+        const avgX = leftPts.reduce((sum, p) => sum + p.x, 0) / leftPts.length;
+        const avgY = leftPts.reduce((sum, p) => sum + p.y, 0) / leftPts.length;
+        hands.push({ label: "L", x: (1 - avgX) * w, y: avgY * h });
+      }
+
+      // 오른손 중심 계산 (손목 16, 새끼 18, 검지 20 평균 -> 손바닥 중앙)
+      const rightPts = [16, 18, 20].map((i) => landmarks[i]).filter((lm) => lm && lm.visibility > 0.45);
+      if (rightPts.length > 0) {
+        const avgX = rightPts.reduce((sum, p) => sum + p.x, 0) / rightPts.length;
+        const avgY = rightPts.reduce((sum, p) => sum + p.y, 0) / rightPts.length;
+        hands.push({ label: "R", x: (1 - avgX) * w, y: avgY * h });
+      }
+
+      return hands;
+    }
+
+    function drawHandOverlay(landmarks, handCenters, w, h) {
+      if (!game.showSkeleton) return;
+
+      ctx.save();
+      // 은은한 팔 가이드 라인
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.35)";
+      for (const [i, j] of ARM_CONNECTIONS) {
+        const a = landmarks[i];
+        const b = landmarks[j];
+        if (a && b && a.visibility > 0.45 && b.visibility > 0.45) {
+          ctx.beginPath();
+          ctx.moveTo((1 - a.x) * w, a.y * h);
+          ctx.lineTo((1 - b.x) * w, b.y * h);
+          ctx.stroke();
+        }
+      }
+
+      // 양손 고시인성 네온 핸드 커서 및 히트박스 렌더링
+      for (const hand of handCenters) {
+        // 외곽 글로우 링
+        ctx.beginPath();
+        ctx.arc(hand.x, hand.y, 26, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(163, 230, 53, 0.25)";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#a3e635";
+        ctx.stroke();
+
+        // 중심 코어 점
+        ctx.beginPath();
+        ctx.arc(hand.x, hand.y, 8, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // =========================================================
+    // 8. 메인 렌더링 & 게임 루프
+    // =========================================================
+    function gameLoop(now) {
+      const dt = (now - game.lastFrameTime) / 1000;
+      game.lastFrameTime = now;
+
+      if (video.videoWidth && video.videoHeight) {
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+        }
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+
+      // 1) 거울 모드 웹캠 영상 그리기
+      ctx.save();
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, w, h);
+      ctx.restore();
+
+      // 스포츠 HUD 대비 향상을 위한 다크 틴트 오버레이
+      ctx.fillStyle = "rgba(6, 9, 19, 0.22)";
+      ctx.fillRect(0, 0, w, h);
+
+      // 2) MediaPipe 포즈 추론 (오직 왼손/오른손만 추출하여 충돌 판정)
+      let handPoints = [];
+      if (poseLandmarker && video.readyState >= 2) {
+        const results = poseLandmarker.detectForVideo(video, now);
+        if (results.landmarks && results.landmarks.length > 0) {
+          const landmarks = results.landmarks[0];
+          const handCenters = getHandCenters(landmarks, w, h);
+          drawHandOverlay(landmarks, handCenters, w, h);
+
+          // 손바닥 중심점 + 개별 손가락/손목 랜드마크를 모두 충돌 후보에 포함해 터치 인식률 극대화
+          handPoints = [
+            ...handCenters,
+            ...HAND_LANDMARK_INDICES
+              .map((idx) => landmarks[idx])
+              .filter((lm) => lm && lm.visibility > 0.45)
+              .map((lm) => ({ x: (1 - lm.x) * w, y: lm.y * h }))
+          ];
+        }
+      }
+
+      // 3) 타겟 유지 개수 보장 (연습 모드 2개, 본 게임 모드 2~3개)
+      const desiredCount = game.phase === "playing" && game.difficulty === "fast" ? 3 : 2;
+      if (game.phase === "practice" || game.phase === "playing") {
+        while (game.targets.length < desiredCount) {
+          spawnTarget(w, h);
+        }
+      }
+
+      // 4) 타겟 업데이트, 시간 초과 처리 및 양손 터치 충돌 판정
+      for (let i = game.targets.length - 1; i >= 0; i--) {
+        const t = game.targets[i];
+        t.scale = Math.min(1, t.scale + 0.14);
+
+        const elapsedMs = now - t.spawnTime;
+        const lifeRatio = Math.max(0, 1 - elapsedMs / t.lifetime);
+
+        // 본 게임 중 제한 시간 내 터치하지 못하면 만료 및 콤보 초기화
+        if (game.phase === "playing" && lifeRatio <= 0) {
+          game.combo = 1;
+          hudCombo.textContent = "x1";
+          game.targets.splice(i, 1);
+          continue;
+        }
+
+        // 양손 포인트와 타겟 원 충돌 검사
+        let isHit = false;
+        for (const pt of handPoints) {
+          const dist = Math.hypot(pt.x - t.x, pt.y - t.y);
+          if (dist <= t.radius + 26) {
+            isHit = true;
+            break;
+          }
+        }
+
+        if (isHit) {
+          const reactionMs = Math.max(110, Math.round(elapsedMs));
+
+          // 콤보 계산 (2.4초 이내 연속 성공 시 콤보 상승)
+          if (now - game.lastHitTimestamp < 2400) {
+            game.combo = Math.min(10, game.combo + 1);
+          } else {
+            game.combo = 1;
+          }
+          game.lastHitTimestamp = now;
+          game.maxCombo = Math.max(game.maxCombo, game.combo);
+
+          // 점수 계산 (스피드 타겟은 남은 시간 비율에 따라 보너스 차등 지급)
+          let earnedPoints = t.basePoints;
+          if (t.type === "speed") {
+            earnedPoints = Math.round(100 + 150 * lifeRatio);
+          }
+          const comboBonus = Math.round(earnedPoints * (1 + (game.combo - 1) * 0.15));
+
+          if (game.phase === "playing") {
+            game.score += comboBonus;
+            game.hits += 1;
+            game.reactionTimes.push(reactionMs);
+
+            hudScore.textContent = game.score.toLocaleString();
+            hudCombo.textContent = `x${game.combo}`;
+            const avgMs = Math.round(
+              game.reactionTimes.reduce((a, b) => a + b, 0) / game.reactionTimes.length
+            );
+            hudReaction.innerHTML = `${avgMs}<span class="text-xs ml-0.5">ms</span>`;
+          } else {
+            // 자유 연습 모드에서도 즉시 피드백 표시
+            hudCombo.textContent = `x${game.combo}`;
+            hudReaction.innerHTML = `${reactionMs}<span class="text-xs ml-0.5">ms</span>`;
+          }
+
+          playHitSound(t.type, game.combo);
+          spawnHitEffects(t.x, t.y, t.color, `+${comboBonus}`, reactionMs);
+          game.targets.splice(i, 1);
+          continue;
+        }
+
+        // 타겟 렌더링
+        drawTarget(t, now, lifeRatio);
+      }
+
+      // 5) 파티클 및 플로팅 점수 업데이트/렌더링
+      updateAndDrawEffects();
+
+      // 6) 플레이 타이머 진행
+      if (game.phase === "playing") {
+        game.timeRemaining = Math.max(0, game.timeRemaining - dt);
+        hudTimer.textContent = `${game.timeRemaining.toFixed(1)}s`;
+
+        if (game.timeRemaining <= 5 && game.timeRemaining > 0) {
+          hudTimer.classList.add("text-rose-400");
+        } else {
+          hudTimer.classList.remove("text-rose-400");
+        }
+
+        if (game.timeRemaining <= 0) {
+          endTrainingSession();
+        }
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function drawTarget(t, now, lifeRatio) {
+      const pulse = Math.sin(now * 0.01) * 4;
+      const r = (t.radius + pulse) * t.scale;
+
+      ctx.save();
+      // 외곽 타이머 링 (줄어드는 원형 게이지)
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, r + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * lifeRatio);
+      ctx.strokeStyle = t.color;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+
+      // 내부 반투명 채우기
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = t.color;
+      ctx.globalAlpha = 0.82;
+      ctx.fill();
+
+      // 흰색 테두리
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      // 중심 라벨 텍스트
+      ctx.fillStyle = "#020617";
+      ctx.font = "900 15px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(t.actionLabel, t.x, t.y - 4);
+
+      ctx.font = "800 11px Inter, sans-serif";
+      ctx.fillText(`+${t.basePoints}`, t.x, t.y + 12);
+      ctx.restore();
+    }
+
+    function updateAndDrawEffects() {
+      // 파티클
+      for (let i = game.particles.length - 1; i >= 0; i--) {
+        const p = game.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.alpha -= 0.038;
+        if (p.alpha <= 0) {
+          game.particles.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 플로팅 점수 & 반응속도 텍스트
+      for (let i = game.floatingTexts.length - 1; i >= 0; i--) {
+        const ft = game.floatingTexts[i];
+        ft.y += ft.vy;
+        ft.alpha -= 0.025;
+        if (ft.alpha <= 0) {
+          game.floatingTexts.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = ft.alpha;
+        ctx.font = "900 24px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = ft.color;
+        ctx.strokeStyle = "#020617";
+        ctx.lineWidth = 4;
+        ctx.strokeText(ft.mainText, ft.x, ft.y);
+        ctx.fillText(ft.mainText, ft.x, ft.y);
+
+        ctx.font = "800 13px Inter, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(ft.subText, ft.x, ft.y + 18);
+        ctx.restore();
+      }
+    }
+
+    // =========================================================
+    // 9. 게임 시작 카운트다운, 종료 및 순위표 관리
+    // =========================================================
+    function beginCountdownAndStart() {
+      if (!game.cameraReady || game.phase === "countdown") return;
+      ensureAudioContext();
+
+      // 기록 초기화
+      game.phase = "countdown";
+      game.score = 0;
+      game.hits = 0;
+      game.combo = 1;
+      game.maxCombo = 1;
+      game.reactionTimes = [];
+      game.targets = [];
+      game.timeRemaining = game.duration;
+
+      hudScore.textContent = "0";
+      hudCombo.textContent = "x1";
+      hudReaction.innerHTML = `--<span class="text-xs ml-0.5">ms</span>`;
+      hudTimer.textContent = `${game.duration.toFixed(1)}s`;
+      hudTimer.classList.remove("text-rose-400");
+      practiceBanner.classList.add("hidden");
+
+      btnGameStart.disabled = true;
+      btnGameStart.textContent = "🔥 훈련 진행 중...";
+
+      let count = 3;
+      countdownOverlay.classList.remove("hidden");
+      countdownOverlay.classList.add("flex");
+      countdownText.textContent = count;
+      playCountdownBeep(false);
+
+      const timerId = setInterval(() => {
+        if (game.phase !== "countdown") {
+          clearInterval(timerId);
+          return;
+        }
+        count -= 1;
+        if (count > 0) {
+          countdownText.textContent = count;
+          playCountdownBeep(false);
+        } else if (count === 0) {
+          countdownText.textContent = "START!";
+          playCountdownBeep(true);
+        } else {
+          clearInterval(timerId);
+          countdownOverlay.classList.add("hidden");
+          countdownOverlay.classList.remove("flex");
+          game.phase = "playing";
+          game.lastFrameTime = performance.now();
+        }
+      }, 850);
+    }
+
+    function stopAndResetToPractice() {
+      game.phase = "practice";
+      game.targets = [];
+      game.timeRemaining = game.duration;
+      hudTimer.textContent = `${game.duration.toFixed(1)}s`;
+      hudTimer.classList.remove("text-rose-400");
+
+      countdownOverlay.classList.add("hidden");
+      countdownOverlay.classList.remove("flex");
+      practiceBanner.classList.remove("hidden");
+
+      btnGameStart.disabled = !game.cameraReady;
+      btnGameStart.textContent = "🚀 훈련 시작하기";
+    }
+
+    function endTrainingSession() {
+      game.phase = "finished";
+      game.targets = [];
+      playFinishWhistle();
+
+      btnGameStart.disabled = false;
+      btnGameStart.textContent = "🚀 훈련 시작하기";
+
+      const avgReaction =
+        game.reactionTimes.length > 0
+          ? Math.round(game.reactionTimes.reduce((a, b) => a + b, 0) / game.reactionTimes.length)
+          : 0;
+      const bestReaction =
+        game.reactionTimes.length > 0 ? Math.min(...game.reactionTimes) : 0;
+
+      // 시간 대비 점수 기준 등급 산정 (30초 기준 환산 점수)
+      const normalizedScore = Math.round((game.score / game.duration) * 30);
+      let grade = "C";
+      if (normalizedScore >= 2800) grade = "S";
+      else if (normalizedScore >= 1900) grade = "A";
+      else if (normalizedScore >= 1100) grade = "B";
+
+      game.lastSummary = {
+        modeName: "핸드 터치",
+        duration: game.duration,
+        score: game.score,
+        hits: game.hits,
+        maxCombo: game.maxCombo,
+        avgReaction,
+        bestReaction,
+        grade
+      };
+
+      // 모달 내용 업데이트
+      document.getElementById("modal-mode-tag").textContent =
+        `핸드 터치 · ${game.duration}초 (${game.difficulty === "fast" ? "빠름" : "보통"})`;
+      document.getElementById("modal-grade").textContent = grade;
+      document.getElementById("modal-score").textContent = game.score.toLocaleString();
+      document.getElementById("modal-reaction").textContent = avgReaction > 0 ? `${avgReaction}ms` : "--";
+      document.getElementById("modal-best-reaction").textContent =
+        bestReaction > 0 ? `최고 기록: ${bestReaction}ms` : "최고 기록: --ms";
+      document.getElementById("modal-hits").textContent = `${game.hits} 회`;
+      document.getElementById("modal-max-combo").textContent = `x${game.maxCombo}`;
+
+      saveConfirmMsg.classList.add("hidden");
+      btnSaveScore.disabled = false;
+      summaryModal.classList.remove("hidden");
+      summaryModal.classList.add("flex");
+    }
+
+    // =========================================================
+    // 10. 학급 로컬 순위표 (LocalStorage) 관리
+    // =========================================================
+    const STORAGE_KEY = "pe_agility_leaderboard_v1";
+
+    function loadLeaderboard() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function renderLeaderboard() {
+      const list = loadLeaderboard();
+      if (list.length === 0) {
+        leaderboardList.innerHTML = `
+          <div class="text-center py-6 text-xs text-slate-500 bg-slate-950/50 rounded-xl border border-slate-800/80">
+            아직 등록된 기록이 없습니다.<br/>훈련을 마치고 첫 번째 1등에 도전하세요!
+          </div>`;
+        return;
+      }
+
+      const medals = ["🥇", "🥈", "🥉", "4위", "5위"];
+      leaderboardList.innerHTML = list
+        .slice(0, 5)
+        .map(
+          (item, idx) => `
+          <div class="flex items-center justify-between bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2.5">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="text-sm font-black w-7 text-center ${idx === 0 ? "text-amber-400" : "text-slate-400"}">${medals[idx]}</span>
+              <div class="truncate">
+                <div class="text-xs font-black text-white truncate">${escapeHtml(item.name)}</div>
+                <div class="text-[10px] text-slate-400">${item.modeName} · ${item.duration}초 · 반응 ${item.avgReaction}ms</div>
+              </div>
+            </div>
+            <div class="text-right shrink-0 ml-2">
+              <div class="text-sm font-black text-cyan-400 font-hud">${item.score.toLocaleString()}점</div>
+              <div class="text-[10px] font-bold text-amber-300">등급 ${item.grade}</div>
+            </div>
+          </div>`
+        )
+        .join("");
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+
+    btnSaveScore.addEventListener("click", () => {
+      if (!game.lastSummary) return;
+      const name = studentNameInput.value.trim() || "익명 선수";
+      const list = loadLeaderboard();
+      list.push({
+        name,
+        ...game.lastSummary,
+        timestamp: Date.now()
+      });
+      list.sort((a, b) => b.score - a.score);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 10)));
+      renderLeaderboard();
+
+      saveConfirmMsg.classList.remove("hidden");
+      btnSaveScore.disabled = true;
+    });
+
+    btnClearRanking.addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      renderLeaderboard();
+    });
+
+    // =========================================================
+    // 11. UI 설정 버튼 이벤트 바인딩
+    // =========================================================
+    function updateActiveModeSummary() {
+      const diffLabel = game.difficulty === "fast" ? "빠름" : "보통";
+      activeModeLabel.textContent = `핸드 터치 (${game.duration}초 · ${diffLabel})`;
+    }
+
+    document.querySelectorAll(".dur-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".dur-btn").forEach((b) => {
+          b.className = "dur-btn py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer";
+        });
+        btn.className = "dur-btn py-2 rounded-lg text-xs font-black bg-cyan-400 text-slate-950 cursor-pointer";
+        game.duration = Number(btn.dataset.sec);
+        if (game.phase !== "playing") {
+          game.timeRemaining = game.duration;
+          hudTimer.textContent = `${game.duration.toFixed(1)}s`;
+        }
+        updateActiveModeSummary();
+      });
+    });
+
+    document.querySelectorAll(".diff-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".diff-btn").forEach((b) => {
+          b.className = "diff-btn py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white cursor-pointer";
+        });
+        btn.className = "diff-btn py-2 rounded-lg text-xs font-black bg-lime-400 text-slate-950 cursor-pointer";
+        game.difficulty = btn.dataset.diff;
+        game.targets = [];
+        updateActiveModeSummary();
+      });
+    });
+
+    btnSkeletonToggle.addEventListener("click", () => {
+      game.showSkeleton = !game.showSkeleton;
+      btnSkeletonToggle.textContent = game.showSkeleton ? "✋ 손 커서 ON" : "✋ 손 커서 OFF";
+      btnSkeletonToggle.classList.toggle("text-cyan-300", game.showSkeleton);
+      btnSkeletonToggle.classList.toggle("text-slate-400", !game.showSkeleton);
+    });
+
+    btnSoundToggle.addEventListener("click", () => {
+      game.soundEnabled = !game.soundEnabled;
+      btnSoundToggle.textContent = game.soundEnabled ? "🔊 효과음 ON" : "🔇 효과음 OFF";
+      btnSoundToggle.classList.toggle("text-lime-300", game.soundEnabled);
+      btnSoundToggle.classList.toggle("text-slate-400", !game.soundEnabled);
+    });
+
+    btnStartCamera.addEventListener("click", startWebcam);
+    btnGameStart.addEventListener("click", beginCountdownAndStart);
+    btnGameStop.addEventListener("click", stopAndResetToPractice);
+
+    btnModalRetry.addEventListener("click", () => {
+      summaryModal.classList.add("hidden");
+      summaryModal.classList.remove("flex");
+      beginCountdownAndStart();
+    });
+
+    btnModalClose.addEventListener("click", () => {
+      summaryModal.classList.add("hidden");
+      summaryModal.classList.remove("flex");
+      stopAndResetToPractice();
+    });
+
+    // 초기화 실행
+    window.addEventListener("DOMContentLoaded", () => {
+      renderLeaderboard();
+      initMediaPipe();
+    });
+  </script>
+</body>
+</html>
